@@ -152,6 +152,11 @@ export function PlaceCard({
         {/* Location & distance badges */}
         <div className="mb-2.5 flex flex-wrap items-center gap-1.5 text-[12px] text-[#6B6358]">
           <span
+            title={
+              place.estimatedDistanceKm !== null
+                ? `Approximate distance from ${homeCity} center`
+                : undefined
+            }
             className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-extrabold"
             style={{ backgroundColor: dist.softBg, color: dist.color }}
           >
@@ -162,7 +167,7 @@ export function PlaceCard({
           </span>
           {liveDistanceKm !== null && (
             <span className="inline-flex items-center gap-1 rounded-full bg-[#00C2FF] px-2 py-0.5 text-[10.5px] font-extrabold text-[#0B0D17]">
-              <Navigation className="h-2.5 w-2.5" /> {liveDistanceKm.toFixed(1)} km away
+              <Navigation className="h-2.5 w-2.5" /> {liveDistanceKm.toFixed(1)} km from you
             </span>
           )}
           {locationLine && (

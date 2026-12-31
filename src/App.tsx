@@ -1204,6 +1204,12 @@ export function App() {
       .slice(0, 14);
   }, [places, filters.distance]);
 
+  // Count spots missing coordinates (so Near Me can tell you honestly!)
+  const unpinnedCount = useMemo(
+    () => places.filter((p) => !p.isNotAPlace && (p.lat === null || p.lng === null)).length,
+    [places]
+  );
+
   // Live distance map when Near Me Radar is active (#1)
   const liveDistances = useMemo(() => {
     const map = new Map<string, number>();
@@ -1839,38 +1845,67 @@ export function App() {
 
               {/* Near Me Radar radius selector (shown only when toggled on!) */}
               {nearMeActive && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border-2 border-[#0B0D17] bg-[#00C2FF] px-4 py-2 text-xs text-[#0B0D17]">
-                  <div className="flex items-center gap-2 font-extrabold">
-                    <Navigation className="h-4 w-4" />
-                    <span>
-                      Within <strong>{nearMeRadiusKm} km</strong> of{' '}
-                      {userCoords?.label ?? settings.homeCity}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {[1, 3, 5, 10, 25].map((km) => (
+                <div className="space-y-1.5 rounded-2xl border-2 border-[#0B0D17] bg-[#00C2FF] px-4 py-2.5 text-xs text-[#0B0D17]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 font-extrabold">
+                      <Navigation className="h-4 w-4" />
+                      <span>
+                        Within <strong>{nearMeRadiusKm} km</strong> of{' '}
+                        {userCoords?.label ?? settings.homeCity}
+                      </span>
                       <button
-                        key={km}
                         type="button"
-                        onClick={() => setNearMeRadiusKm(km)}
-                        className={`rounded-full border border-[#0B0D17] px-2.5 py-0.5 text-[11px] font-extrabold transition ${
-                          nearMeRadiusKm === km
-                            ? 'bg-[#0B0D17] text-[#B8FF3B]'
-                            : 'bg-white text-[#0B0D17]'
-                        }`}
+                        onClick={() => {
+                          setUserCoords({
+                            lat: settings.homeLat,
+                            lng: settings.homeLng,
+                            label: `${settings.homeCity} center`,
+                          });
+                        }}
+                        className="rounded-full border border-[#0B0D17] bg-white/85 px-2 py-0.5 text-[10px] font-extrabold hover:bg-white"
                       >
-                        {km} km
+                        Use {settings.homeCity.includes('Bengaluru') ? 'BLR' : settings.homeCity} Center
                       </button>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() => setNearMeActive(false)}
-                      className="ml-1 rounded-full p-1 hover:bg-black/10"
-                      title="Turn off Near Me"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {[1, 3, 5, 10, 25].map((km) => (
+                        <button
+                          key={km}
+                          type="button"
+                          onClick={() => setNearMeRadiusKm(km)}
+                          className={`rounded-full border border-[#0B0D17] px-2.5 py-0.5 text-[11px] font-extrabold transition ${
+                            nearMeRadiusKm === km
+                              ? 'bg-[#0B0D17] text-[#B8FF3B]'
+                              : 'bg-white text-[#0B0D17]'
+                          }`}
+                        >
+                          {km} km
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setNearMeActive(false)}
+                        className="ml-1 rounded-full p-1 hover:bg-black/10"
+                        title="Turn off Near Me"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
+                  {unpinnedCount > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-[#0B0D17]/85">
+                      <span>
+                        {unpinnedCount} spot{unpinnedCount === 1 ? '' : 's'} don’t have GPS pins yet (card km is from {settings.homeCity} center).
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => switchTab('map')}
+                        className="underline font-extrabold hover:opacity-75"
+                      >
+                        Find missing pins in Map →
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
