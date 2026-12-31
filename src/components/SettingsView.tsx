@@ -220,40 +220,24 @@ export function SettingsView({
         />
 
         {neonUser && (
-          <>
-            <label className="flex items-center gap-2 text-xs font-medium text-[#1E1B16]">
-              <input
-                type="checkbox"
-                checked={Boolean(draft.autoSyncNeon)}
-                onChange={(e) =>
-                  setDraft({ ...draft, autoSyncNeon: e.target.checked })
-                }
-                className="h-4 w-4 rounded accent-[#5B3DF5]"
-              />
-              Auto-sync edits across devices
-            </label>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={onSyncNeon}
-                disabled={syncingNeon || !neonHealth?.connected}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#2D5A43] px-4 py-2 text-xs font-semibold text-white hover:bg-[#234935] disabled:opacity-45"
-              >
-                {syncingNeon ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <RefreshCw className="h-3.5 w-3.5" />
-                )}
-                Sync Now
-              </button>
-              {settings.lastSyncedAt && (
-                <span className="text-[11px] text-[#9A9082]">
-                  Last synced: {new Date(settings.lastSyncedAt).toLocaleTimeString()}
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[#6B6358]">
+            {syncingNeon ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2D5A43]" />
+                <span className="font-semibold text-[#2D5A43]">Syncing automatically…</span>
+              </>
+            ) : (
+              <>
+                <CheckCircle2 className="h-3.5 w-3.5 text-[#2D5A43]" />
+                <span>
+                  Always synced automatically across your devices
+                  {settings.lastSyncedAt
+                    ? ` · Last updated ${new Date(settings.lastSyncedAt).toLocaleTimeString()}`
+                    : ''}
                 </span>
-              )}
-            </div>
-          </>
+              </>
+            )}
+          </div>
         )}
       </section>
 

@@ -321,6 +321,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   homeLng: 77.5946,
   concurrency: 2,
   autoScanOnImport: true,
+  autoSyncNeon: true,
   localMaxKm: 30,
   nearbyMaxKm: 150,
 };

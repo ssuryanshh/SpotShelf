@@ -458,7 +458,6 @@ export function App() {
     setPlaces((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
     setActivePlace((cur) => (cur?.id === updated.id ? updated : cur));
     if (
-      settingsRef.current.autoSyncNeon &&
       neonHealth?.connected &&
       neonUser &&
       updated.scanStatus !== 'pending' &&
@@ -478,7 +477,7 @@ export function App() {
           : [item, ...prev];
         return next.sort((a, b) => b.createdAt - a.createdAt);
       });
-      if (settingsRef.current.autoSyncNeon && neonHealth?.connected && neonUser) {
+      if (neonHealth?.connected && neonUser) {
         upsertMediaInNeon(item).catch(() => {});
       }
     },
@@ -489,7 +488,7 @@ export function App() {
     async (id: string) => {
       await deleteMediaItem(id);
       setMediaItems((prev) => prev.filter((x) => x.id !== id));
-      if (settingsRef.current.autoSyncNeon && neonHealth?.connected && neonUser) {
+      if (neonHealth?.connected && neonUser) {
         deleteMediaInNeon(id).catch(() => {});
       }
     },
@@ -620,7 +619,6 @@ export function App() {
   useEffect(() => {
     if (!neonUser || !neonHealth?.connected || loading) return;
     const maybeSync = () => {
-      if (!settingsRef.current.autoSyncNeon) return;
       if (Date.now() - lastAutoSyncRef.current < 30_000) return;
       handleSyncNeon({ silent: true });
     };
@@ -1203,7 +1201,7 @@ export function App() {
   const handleDeletePlace = useCallback(
     async (id: string) => {
       await deletePlace(id);
-      if (neonHealth?.connected && neonUser && settingsRef.current.autoSyncNeon) {
+      if (neonHealth?.connected && neonUser) {
         deletePlaceInNeon(id).catch(() => {});
       }
       const url = thumbsRef.current.get(id);
@@ -1237,7 +1235,7 @@ export function App() {
     const ids = targets.map((p) => p.id);
     const idSet = new Set(ids);
     await deletePlacesBulk(ids);
-    if (neonHealth?.connected && neonUser && settingsRef.current.autoSyncNeon) {
+    if (neonHealth?.connected && neonUser) {
       await Promise.allSettled(ids.map((id) => deletePlaceInNeon(id)));
     }
     const nextThumbs = new Map(thumbsRef.current);
@@ -1292,7 +1290,7 @@ export function App() {
       const ids = toDelete.map((p) => p.id);
       const idSet = new Set(ids);
       await deletePlacesBulk(ids);
-      if (neonHealth?.connected && neonUser && settingsRef.current.autoSyncNeon) {
+      if (neonHealth?.connected && neonUser) {
         await Promise.allSettled(ids.map((id) => deletePlaceInNeon(id)));
       }
       const nextThumbs = new Map(thumbsRef.current);
@@ -1344,7 +1342,7 @@ export function App() {
     if (ids.length === 0) return;
     if (!window.confirm(`Delete ${ids.length} selected item(s)?`)) return;
     await deletePlacesBulk(ids);
-    if (neonHealth?.connected && neonUser && settingsRef.current.autoSyncNeon) {
+    if (neonHealth?.connected && neonUser) {
       await Promise.allSettled(ids.map((id) => deletePlaceInNeon(id)));
     }
     const nextThumbs = new Map(thumbsRef.current);
@@ -1425,9 +1423,12 @@ export function App() {
     async (record: PlaceRecord) => {
       await savePlace(record);
       setPlaces((prev) => [record, ...prev]);
+      if (neonHealth?.connected && neonUser) {
+        upsertPlaceInNeon(record).catch(() => {});
+      }
       notify(`Saved "${record.placeName}" to your shelf!`);
     },
-    [notify]
+    [neonHealth?.connected, neonUser, notify]
   );
 
   const handleSaveAiSuggestion = useCallback(
@@ -1469,9 +1470,12 @@ export function App() {
       };
       await savePlace(record);
       setPlaces((prev) => [record, ...prev]);
+      if (neonHealth?.connected && neonUser) {
+        upsertPlaceInNeon(record).catch(() => {});
+      }
       notify(`Saved "${record.placeName}" to your shelf!`);
     },
-    [notify]
+    [neonHealth?.connected, neonUser, notify]
   );
 
   const handleMergeDuplicate = useCallback(
@@ -1480,6 +1484,10 @@ export function App() {
       await savePlace(merged);
       // Keep the duplicate's image blob alive inside IndexedDB for the merged gallery!
       await deletePlaceRecordOnly(pair.duplicate.id);
+      if (neonHealth?.connected && neonUser) {
+        upsertPlaceInNeon(merged).catch(() => {});
+        deletePlaceInNeon(pair.duplicate.id).catch(() => {});
+      }
       setPlaces((prev) =>
         prev
           .filter((p) => p.id !== pair.duplicate.id)
@@ -1494,7 +1502,7 @@ export function App() {
       }
       notify(`Merged into "${merged.placeName}" (${merged.mergedCount} reels kept)!`);
     },
-    [notify]
+    [neonHealth?.connected, neonUser, notify]
   );
 
   const handleDismissDuplicate = useCallback(
@@ -1812,16 +1820,13 @@ export function App() {
           {/* Right action buttons */}
           <div className="flex items-center gap-1.5">
             {neonHealth?.connected && neonUser && (
-              <button
-                type="button"
-                onClick={() => handleSyncNeon()}
-                disabled={syncingNeon}
-                title="Auto-synced across devices"
+              <span
+                title="Automatically synced across devices"
                 className="hidden items-center gap-1 rounded-full border-2 border-[#0B0D17] bg-[#B8FF3B] px-2.5 py-1 text-[10.5px] font-extrabold text-[#0B0D17] xl:inline-flex"
               >
                 <Cloud className="h-3.5 w-3.5" />
                 {syncingNeon ? 'Syncing…' : 'Synced'}
-              </button>
+              </span>
             )}
             <button
               type="button"
