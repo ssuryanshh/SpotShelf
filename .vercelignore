@@ -1,0 +1,10 @@
+api/
+functions/
+db/
+scripts/
+neon.ts
+hello.ts
+.neon
+.env
+.env.local
+.env.*.local

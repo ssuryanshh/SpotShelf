@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Build output & TS cache
+dist/
+tsconfig.tsbuildinfo
+
+# Environment & secrets (NEVER commit!)
+.env
+.env.*
+!.env.example
+
+# Platform & CLI local state
+.neon
+.vercel/
+
+# Logs, editors & OS
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

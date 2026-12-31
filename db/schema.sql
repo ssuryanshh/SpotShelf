@@ -1,0 +1,92 @@
+-- SpotShelf NeonDB (Lakebase Postgres) Schema
+-- Run via `node scripts/migrate.mjs` (uses DATABASE_URL_UNPOOLED).
+-- Note: RLS is intentionally disabled on tables read by Neon Realtime;
+-- authorization is enforced strictly via Neon Auth JWT + WHERE user_id = $1.
+
+CREATE TABLE IF NOT EXISTS places (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  file_hash TEXT NOT NULL,
+  original_filename TEXT NOT NULL DEFAULT '',
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL,
+
+  place_name TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'other',
+  distance_bucket TEXT NOT NULL DEFAULT 'unknown',
+  area TEXT NOT NULL DEFAULT '',
+  city TEXT NOT NULL DEFAULT '',
+  estimated_distance_km INTEGER,
+  lat DOUBLE PRECISION,
+  lng DOUBLE PRECISION,
+  instagram_handle TEXT NOT NULL DEFAULT '',
+  must_try TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  price_tier TEXT NOT NULL DEFAULT '',
+  best_time TEXT NOT NULL DEFAULT '',
+  tags TEXT[] NOT NULL DEFAULT '{}',
+
+  -- "Don't waste a trip" alerts, budget, travel time & contact
+  closed_days TEXT[] NOT NULL DEFAULT '{}',
+  open_window TEXT NOT NULL DEFAULT '',
+  verdict TEXT NOT NULL DEFAULT '',
+  is_free BOOLEAN NOT NULL DEFAULT FALSE,
+  budget_note TEXT NOT NULL DEFAULT '',
+  travel_time TEXT NOT NULL DEFAULT '',
+  contact_phone TEXT NOT NULL DEFAULT '',
+  screenshot_kind TEXT NOT NULL DEFAULT 'single_place',
+
+  status TEXT NOT NULL DEFAULT 'want',
+  favorite BOOLEAN NOT NULL DEFAULT FALSE,
+  rating INTEGER NOT NULL DEFAULT 0,
+  needs_review BOOLEAN NOT NULL DEFAULT FALSE,
+  is_not_a_place BOOLEAN NOT NULL DEFAULT FALSE,
+  confidence TEXT NOT NULL DEFAULT 'high',
+  review_reason TEXT NOT NULL DEFAULT '',
+
+  -- Neon Object Storage key (private bucket `uploads`) + optional public URL
+  has_image BOOLEAN NOT NULL DEFAULT FALSE,
+  image_key TEXT,
+  image_url TEXT,
+  source_type TEXT NOT NULL DEFAULT 'screenshot',
+  merged_count INTEGER NOT NULL DEFAULT 1,
+  source_filenames TEXT[] NOT NULL DEFAULT '{}',
+
+  scan_status TEXT NOT NULL DEFAULT 'done',
+  scan_error TEXT NOT NULL DEFAULT '',
+  scanned_at BIGINT,
+  is_demo BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+-- Ensure columns exist if upgrading an older schema
+ALTER TABLE places ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE places ADD COLUMN IF NOT EXISTS image_key TEXT;
+ALTER TABLE places ADD COLUMN IF NOT EXISTS is_free BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE places ADD COLUMN IF NOT EXISTS budget_note TEXT NOT NULL DEFAULT '';
+ALTER TABLE places ADD COLUMN IF NOT EXISTS travel_time TEXT NOT NULL DEFAULT '';
+ALTER TABLE places ADD COLUMN IF NOT EXISTS contact_phone TEXT NOT NULL DEFAULT '';
+ALTER TABLE places ADD COLUMN IF NOT EXISTS screenshot_kind TEXT NOT NULL DEFAULT 'single_place';
+ALTER TABLE places DISABLE ROW LEVEL SECURITY;
+
+CREATE INDEX IF NOT EXISTS idx_places_user_id ON places (user_id);
+CREATE INDEX IF NOT EXISTS idx_places_updated_at ON places (updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_places_file_hash ON places (file_hash);
+
+CREATE TABLE IF NOT EXISTS trip_lists (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  slug TEXT UNIQUE NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  emoji TEXT NOT NULL DEFAULT '🗺️',
+  place_ids TEXT[] NOT NULL DEFAULT '{}',
+  snapshot_json JSONB,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+
+ALTER TABLE trip_lists ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE trip_lists DISABLE ROW LEVEL SECURITY;
+
+CREATE INDEX IF NOT EXISTS idx_trip_lists_slug ON trip_lists (slug);
+CREATE INDEX IF NOT EXISTS idx_trip_lists_user_id ON trip_lists (user_id);
