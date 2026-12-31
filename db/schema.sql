@@ -90,3 +90,43 @@ ALTER TABLE trip_lists DISABLE ROW LEVEL SECURITY;
 
 CREATE INDEX IF NOT EXISTS idx_trip_lists_slug ON trip_lists (slug);
 CREATE INDEX IF NOT EXISTS idx_trip_lists_user_id ON trip_lists (user_id);
+
+-- Movies, Series & Books shelf items (tiny text rows; covers are free external URLs!)
+CREATE TABLE IF NOT EXISTS media_items (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  shelf TEXT NOT NULL, -- 'movies' | 'books'
+  file_hash TEXT NOT NULL,
+  original_filename TEXT NOT NULL DEFAULT '',
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL,
+
+  title TEXT NOT NULL,
+  creator TEXT NOT NULL DEFAULT '',
+  format TEXT NOT NULL DEFAULT 'other',
+  genre TEXT NOT NULL DEFAULT '',
+  year INTEGER,
+  length_label TEXT NOT NULL DEFAULT '',
+  platform TEXT NOT NULL DEFAULT '',
+  language TEXT NOT NULL DEFAULT '',
+  hook TEXT NOT NULL DEFAULT '',
+  cover_url TEXT NOT NULL DEFAULT '',
+
+  status TEXT NOT NULL DEFAULT 'queue',
+  favorite BOOLEAN NOT NULL DEFAULT FALSE,
+  rating INTEGER NOT NULL DEFAULT 0,
+  verdict TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  tags TEXT[] NOT NULL DEFAULT '{}',
+
+  merged_count INTEGER NOT NULL DEFAULT 1,
+  instagram_handle TEXT NOT NULL DEFAULT '',
+  scan_status TEXT NOT NULL DEFAULT 'done',
+  scan_error TEXT NOT NULL DEFAULT '',
+  scanned_at BIGINT
+);
+
+ALTER TABLE media_items DISABLE ROW LEVEL SECURITY;
+
+CREATE INDEX IF NOT EXISTS idx_media_items_user_shelf ON media_items (user_id, shelf);
+CREATE INDEX IF NOT EXISTS idx_media_items_updated_at ON media_items (updated_at DESC);

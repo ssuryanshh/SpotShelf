@@ -13,13 +13,13 @@ import {
   Shuffle,
   Sparkles,
   Sun,
-  Upload,
 } from 'lucide-react';
 import {
   CATEGORY_MAP,
   DISTANCE_MAP,
   type ActiveTab,
   type PlaceRecord,
+  type ShelfKind,
 } from '../types';
 import { cn } from '../lib/utils';
 
@@ -30,6 +30,7 @@ interface CommandPaletteProps {
   onClose: () => void;
   onSelectPlace: (place: PlaceRecord) => void;
   onNavigate: (tab: ActiveTab) => void;
+  onSwitchShelf?: (shelf: ShelfKind) => void;
   onAddPlace: () => void;
   onToggleNearMe: () => void;
   onRandomPick: () => void;
@@ -53,6 +54,7 @@ export function CommandPalette({
   onClose,
   onSelectPlace,
   onNavigate,
+  onSwitchShelf,
   onAddPlace,
   onToggleNearMe,
   onRandomPick,
@@ -72,6 +74,40 @@ export function CommandPalette({
 
   const commands = useMemo<CommandItem[]>(() => {
     const actions: CommandItem[] = [
+      ...(onSwitchShelf
+        ? [
+            {
+              id: 'shelf-places',
+              group: 'Shelves',
+              label: 'Switch to Places Shelf',
+              emoji: '📍',
+              action: () => {
+                onSwitchShelf('places');
+                onClose();
+              },
+            },
+            {
+              id: 'shelf-movies',
+              group: 'Shelves',
+              label: 'Switch to Movies & Shows Shelf',
+              emoji: '🎬',
+              action: () => {
+                onSwitchShelf('movies');
+                onClose();
+              },
+            },
+            {
+              id: 'shelf-books',
+              group: 'Shelves',
+              label: 'Switch to Books Shelf',
+              emoji: '📚',
+              action: () => {
+                onSwitchShelf('books');
+                onClose();
+              },
+            },
+          ]
+        : []),
       {
         id: 'act-add',
         group: 'Quick Actions',
@@ -210,6 +246,7 @@ export function CommandPalette({
     onAddPlace,
     onClose,
     onNavigate,
+    onSwitchShelf,
     onRandomPick,
     onSelectPlace,
     onToggleNearMe,

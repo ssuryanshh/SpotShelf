@@ -588,6 +588,120 @@ export default async function handler(req: Request): Promise<Response> {
       return json(req, { ok: true, url: downloadUrl });
     }
 
+    // Movies & Books shelf CRUD (tiny text rows; covers are free external URLs)
+    if (path === '/media' && req.method === 'GET') {
+      const res = await pool.query(
+        `SELECT * FROM media_items WHERE user_id = $1 ORDER BY created_at DESC`,
+        [user.id]
+      );
+      return json(req, {
+        items: res.rows.map((r) => ({
+          id: r.id,
+          shelf: r.shelf,
+          fileHash: r.file_hash,
+          originalFilename: r.original_filename,
+          createdAt: Number(r.created_at),
+          updatedAt: Number(r.updated_at),
+          title: r.title,
+          creator: r.creator,
+          format: r.format,
+          genre: r.genre,
+          year: r.year,
+          lengthLabel: r.length_label,
+          platform: r.platform,
+          language: r.language,
+          hook: r.hook,
+          coverUrl: r.cover_url,
+          status: r.status,
+          favorite: Boolean(r.favorite),
+          rating: Number(r.rating ?? 0),
+          verdict: r.verdict ?? '',
+          notes: r.notes,
+          tags: r.tags ?? [],
+          mergedCount: Number(r.merged_count ?? 1),
+          instagramHandle: r.instagram_handle ?? '',
+          scanStatus: r.scan_status,
+          scanError: r.scan_error,
+          scannedAt: r.scanned_at ? Number(r.scanned_at) : null,
+        })),
+      });
+    }
+
+    if (path === '/media' && req.method === 'POST') {
+      const m = (await req.json()) as Record<string, unknown>;
+      if (!m?.id) return json(req, { error: 'Missing id' }, 400);
+      await pool.query(
+        `INSERT INTO media_items (
+           id, user_id, shelf, file_hash, original_filename, created_at, updated_at,
+           title, creator, format, genre, year, length_label, platform, language, hook, cover_url,
+           status, favorite, rating, verdict, notes, tags, merged_count, instagram_handle,
+           scan_status, scan_error, scanned_at
+         ) VALUES (
+           $1,$2,$3,$4,$5,$6,$7,
+           $8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
+           $18,$19,$20,$21,$22,$23,$24,$25,
+           $26,$27,$28
+         )
+         ON CONFLICT (id) DO UPDATE SET
+           updated_at = GREATEST(media_items.updated_at, EXCLUDED.updated_at),
+           title = EXCLUDED.title,
+           creator = EXCLUDED.creator,
+           format = EXCLUDED.format,
+           genre = EXCLUDED.genre,
+           year = EXCLUDED.year,
+           length_label = EXCLUDED.length_label,
+           platform = EXCLUDED.platform,
+           language = EXCLUDED.language,
+           hook = EXCLUDED.hook,
+           cover_url = COALESCE(NULLIF(EXCLUDED.cover_url, ''), media_items.cover_url),
+           status = EXCLUDED.status,
+           favorite = EXCLUDED.favorite,
+           rating = EXCLUDED.rating,
+           verdict = EXCLUDED.verdict,
+           notes = EXCLUDED.notes,
+           tags = EXCLUDED.tags,
+           merged_count = GREATEST(media_items.merged_count, EXCLUDED.merged_count)
+         WHERE media_items.user_id = $2`,
+        [
+          String(m.id),
+          user.id,
+          String(m.shelf ?? 'movies'),
+          String(m.fileHash ?? m.id),
+          String(m.originalFilename ?? ''),
+          Number(m.createdAt ?? Date.now()),
+          Number(m.updatedAt ?? Date.now()),
+          String(m.title ?? ''),
+          String(m.creator ?? ''),
+          String(m.format ?? 'other'),
+          String(m.genre ?? ''),
+          m.year === null || m.year === undefined ? null : Number(m.year),
+          String(m.lengthLabel ?? ''),
+          String(m.platform ?? ''),
+          String(m.language ?? ''),
+          String(m.hook ?? ''),
+          String(m.coverUrl ?? ''),
+          String(m.status ?? 'queue'),
+          Boolean(m.favorite),
+          Number(m.rating ?? 0),
+          String(m.verdict ?? ''),
+          String(m.notes ?? ''),
+          Array.isArray(m.tags) ? m.tags : [],
+          Number(m.mergedCount ?? 1),
+          String(m.instagramHandle ?? ''),
+          String(m.scanStatus ?? 'done'),
+          String(m.scanError ?? ''),
+          m.scannedAt ? Number(m.scannedAt) : null,
+        ]
+      );
+      return json(req, { ok: true, id: m.id });
+    }
+
+    if (path.startsWith('/media/') && req.method === 'DELETE') {
+      const id = decodeURIComponent(path.slice('/media/'.length));
+      await pool.query(`DELETE FROM media_items WHERE id = $1 AND user_id = $2`, [id, user.id]);
+      return json(req, { ok: true, id });
+    }
+
     return json(req, { error: 'Not found', path }, 404);
   } catch (err) {
     console.error('SpotShelf API error:', err);

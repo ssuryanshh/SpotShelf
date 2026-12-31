@@ -2,6 +2,7 @@ import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import {
   DEFAULT_SETTINGS,
   type AppSettings,
+  type MediaItem,
   type PlaceImageRecord,
   type PlaceRecord,
   type TripList,
@@ -29,10 +30,18 @@ interface SpotShelfDB extends DBSchema {
     key: string;
     value: TripList;
   };
+  mediaItems: {
+    key: string;
+    value: MediaItem;
+    indexes: {
+      'by-shelf': string;
+      'by-hash': string;
+    };
+  };
 }
 
 const DB_NAME = 'spotshelf-db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 let dbPromise: Promise<IDBPDatabase<SpotShelfDB>> | null = null;
 
@@ -54,6 +63,11 @@ export function getDB(): Promise<IDBPDatabase<SpotShelfDB>> {
         }
         if (!db.objectStoreNames.contains('tripLists')) {
           db.createObjectStore('tripLists', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('mediaItems')) {
+          const mediaStore = db.createObjectStore('mediaItems', { keyPath: 'id' });
+          mediaStore.createIndex('by-shelf', 'shelf');
+          mediaStore.createIndex('by-hash', 'fileHash');
         }
       },
     });
@@ -186,4 +200,20 @@ export async function saveTripList(list: TripList): Promise<void> {
 export async function deleteTripList(id: string): Promise<void> {
   const db = await getDB();
   await db.delete('tripLists', id);
+}
+
+export async function getAllMediaItems(): Promise<MediaItem[]> {
+  const db = await getDB();
+  const list = await db.getAll('mediaItems');
+  return list.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export async function saveMediaItem(item: MediaItem): Promise<void> {
+  const db = await getDB();
+  await db.put('mediaItems', item);
+}
+
+export async function deleteMediaItem(id: string): Promise<void> {
+  const db = await getDB();
+  await db.delete('mediaItems', id);
 }

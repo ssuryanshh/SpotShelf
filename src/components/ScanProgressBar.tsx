@@ -8,6 +8,7 @@ interface ScanProgressBarProps {
   failed: number;
   onStart: () => void;
   onPause: () => void;
+  onClearQueued?: () => void;
   onOpenImport: () => void;
   hasApiKey: boolean;
 }
@@ -20,6 +21,7 @@ export function ScanProgressBar({
   failed,
   onStart,
   onPause,
+  onClearQueued,
   onOpenImport,
   hasApiKey,
 }: ScanProgressBarProps) {
@@ -64,13 +66,24 @@ export function ScanProgressBar({
               <Pause className="h-3 w-3" /> Pause
             </button>
           ) : hasApiKey ? (
-            <button
-              type="button"
-              onClick={onStart}
-              className="inline-flex items-center gap-1 rounded-full bg-[#C8553D] px-3 py-1 text-xs font-semibold text-white hover:bg-[#A6402B]"
-            >
-              <Play className="h-3 w-3" /> Start AI Scan
-            </button>
+            <>
+              {onClearQueued && pending > 0 && (
+                <button
+                  type="button"
+                  onClick={onClearQueued}
+                  className="inline-flex items-center gap-1 rounded-full border border-[#D8CCB8] bg-white px-3 py-1 text-xs font-semibold text-[#6B6358] hover:bg-[#F3EDE2] hover:text-[#1E1B16]"
+                >
+                  Clear
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onStart}
+                className="inline-flex items-center gap-1 rounded-full bg-[#C8553D] px-3 py-1 text-xs font-semibold text-white hover:bg-[#A6402B]"
+              >
+                <Play className="h-3 w-3" /> Start AI Scan
+              </button>
+            </>
           ) : (
             <button
               type="button"

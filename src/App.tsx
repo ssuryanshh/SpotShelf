@@ -20,7 +20,6 @@ import {
   SlidersHorizontal,
   Sparkles,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -35,23 +34,28 @@ import {
   type ChatMessage,
   type DistanceBucket,
   type FilterState,
+  type MediaItem,
   type PlaceRecord,
   type SharedListSnapshot,
+  type ShelfKind,
   type SortOption,
   type SuggestedNewPlace,
   type TripList,
 } from './types';
 import {
   clearAllData,
+  deleteMediaItem,
   deletePlace,
   deletePlaceRecordOnly,
   deletePlacesBulk,
   deleteTripList,
+  getAllMediaItems,
   getAllPlaces,
   getAllThumbs,
   getAllTripLists,
   getPlaceImage,
   getSettings,
+  saveMediaItem,
   savePlace,
   savePlaceWithImage,
   saveSettings,
@@ -77,10 +81,13 @@ import {
 import {
   checkNeonHealth,
   decodeShareSnapshot,
+  deleteMediaInNeon,
   deletePlaceInNeon,
+  fetchMediaFromNeon,
   fetchSealedPlacesQuery,
   fetchSharedListFromNeon,
   syncPlacesWithNeon,
+  upsertMediaInNeon,
   upsertPlaceInNeon,
   type NeonHealthStatus,
 } from './lib/neonSync';
@@ -101,6 +108,7 @@ import { SharedListPublicView, TripListsView } from './components/TripListsView'
 import { ThemeToggle, runDarkModeWipe } from './components/ThemeToggle';
 import { CommandPalette } from './components/CommandPalette';
 import { ShuffleOverlay } from './components/ShuffleOverlay';
+import { MediaShelfView } from './components/MediaShelfView';
 import { fetchLiveWeather, type LiveWeather } from './lib/weather';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -118,8 +126,18 @@ const INITIAL_FILTERS: FilterState = {
 };
 
 export function App() {
+  const [shelf, setShelf] = useState<ShelfKind>(() => {
+    try {
+      const s = new URLSearchParams(window.location.search).get('shelf');
+      if (s === 'movies' || s === 'books') return s;
+    } catch {
+      // ignore
+    }
+    return 'places';
+  });
   const [tab, setTab] = useState<ActiveTab>('explore');
   const [places, setPlaces] = useState<PlaceRecord[]>([]);
+  const [mediaItems, setMediaItems] = useState<MediaItem[]>([]);
   const [thumbs, setThumbs] = useState<Map<string, string>>(new Map());
   const thumbsRef = useRef<Map<string, string>>(new Map());
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
@@ -225,6 +243,7 @@ export function App() {
   const scanAbortRef = useRef<AbortController | null>(null);
   const scanningFlagRef = useRef(false);
   const placesRef = useRef<PlaceRecord[]>([]);
+  const mediaItemsRef = useRef<MediaItem[]>([]);
   const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
 
   // Toast & PWA install prompt
@@ -238,6 +257,10 @@ export function App() {
   }, [places]);
 
   useEffect(() => {
+    mediaItemsRef.current = mediaItems;
+  }, [mediaItems]);
+
+  useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
 
@@ -248,10 +271,11 @@ export function App() {
   }, []);
 
   const refreshData = useCallback(async () => {
-    const [allPlaces, thumbBlobs, allLists] = await Promise.all([
+    const [allPlaces, thumbBlobs, allLists, allMedia] = await Promise.all([
       getAllPlaces(),
       getAllThumbs(),
       getAllTripLists(),
+      getAllMediaItems(),
     ]);
     // Rebuild thumb URLs cleanly
     for (const url of thumbsRef.current.values()) {
@@ -265,6 +289,7 @@ export function App() {
     setThumbs(nextThumbs);
     setPlaces(allPlaces);
     setTripLists(allLists);
+    setMediaItems(allMedia);
   }, []);
 
   const handleCheckNeon = useCallback(async () => {
@@ -335,9 +360,34 @@ export function App() {
   );
 
   const switchTab = useCallback((nextTab: ActiveTab) => {
+    setShelf('places');
     setTab(nextTab);
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
+
+  const switchShelf = useCallback((nextShelf: ShelfKind) => {
+    setShelf(nextShelf);
+    if (nextShelf === 'places') setTab('explore');
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    try {
+      const url = new URL(window.location.href);
+      if (nextShelf === 'places') url.searchParams.delete('shelf');
+      else url.searchParams.set('shelf', nextShelf);
+      window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const movieCount = useMemo(
+    () => mediaItems.filter((i) => i.shelf === 'movies').length,
+    [mediaItems]
+  );
+
+  const bookCount = useMemo(
+    () => mediaItems.filter((i) => i.shelf === 'books').length,
+    [mediaItems]
+  );
 
   // Derived scan, review, and duplicate counts
   const reviewItems = useMemo(
@@ -412,6 +462,59 @@ export function App() {
     }
   }, [neonHealth?.connected, neonUser]);
 
+  const handleSaveMediaItem = useCallback(
+    async (item: MediaItem) => {
+      await saveMediaItem(item);
+      setMediaItems((prev) => {
+        const exists = prev.some((x) => x.id === item.id);
+        const next = exists
+          ? prev.map((x) => (x.id === item.id ? item : x))
+          : [item, ...prev];
+        return next.sort((a, b) => b.createdAt - a.createdAt);
+      });
+      if (settingsRef.current.autoSyncNeon && neonHealth?.connected && neonUser) {
+        upsertMediaInNeon(item).catch(() => {});
+      }
+    },
+    [neonHealth?.connected, neonUser]
+  );
+
+  const handleDeleteMediaItem = useCallback(
+    async (id: string) => {
+      await deleteMediaItem(id);
+      setMediaItems((prev) => prev.filter((x) => x.id !== id));
+      if (settingsRef.current.autoSyncNeon && neonHealth?.connected && neonUser) {
+        deleteMediaInNeon(id).catch(() => {});
+      }
+    },
+    [neonHealth?.connected, neonUser]
+  );
+
+  // Pull cloud media items quietly once signed in
+  useEffect(() => {
+    if (!neonUser) return;
+    let cancelled = false;
+    fetchMediaFromNeon().then(async (cloud) => {
+      if (cancelled || !cloud) return;
+      const map = new Map(mediaItemsRef.current.map((m) => [m.id, m]));
+      let changed = false;
+      for (const cm of cloud) {
+        const local = map.get(cm.id);
+        if (!local || cm.updatedAt > local.updatedAt) {
+          map.set(cm.id, cm);
+          await saveMediaItem(cm);
+          changed = true;
+        }
+      }
+      if (!cancelled && changed) {
+        setMediaItems(Array.from(map.values()).sort((a, b) => b.createdAt - a.createdAt));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [neonUser]);
+
   const handleSyncNeon = useCallback(async () => {
     setSyncingNeon(true);
     const res = await syncPlacesWithNeon(placesRef.current);
@@ -420,6 +523,31 @@ export function App() {
         await savePlace(p);
       }
       setPlaces(res.places);
+
+      // Also sync Movies & Books shelf items
+      let mediaCount = 0;
+      const cloudMedia = await fetchMediaFromNeon();
+      if (cloudMedia) {
+        const map = new Map<string, MediaItem>();
+        for (const lm of mediaItemsRef.current) map.set(lm.id, lm);
+        for (const cm of cloudMedia) {
+          const ex = map.get(cm.id);
+          if (!ex || cm.updatedAt > ex.updatedAt) {
+            map.set(cm.id, cm);
+            await saveMediaItem(cm);
+          }
+        }
+        for (const lm of mediaItemsRef.current) {
+          const cm = cloudMedia.find((x) => x.id === lm.id);
+          if (!cm || lm.updatedAt > cm.updatedAt) {
+            await upsertMediaInNeon(lm);
+          }
+        }
+        const mergedMedia = Array.from(map.values()).sort((a, b) => b.createdAt - a.createdAt);
+        setMediaItems(mergedMedia);
+        mediaCount = mergedMedia.length;
+      }
+
       const nextSettings: AppSettings = {
         ...settingsRef.current,
         lastSyncedAt: Date.now(),
@@ -427,7 +555,11 @@ export function App() {
       setSettings(nextSettings);
       await saveSettings(nextSettings);
       await handleCheckNeon();
-      notify(`Synced ${res.places.length} places across your devices!`);
+      notify(
+        mediaCount > 0
+          ? `Synced ${res.places.length} places & ${mediaCount} movies/books!`
+          : `Synced ${res.places.length} places across your devices!`
+      );
     } else {
       notify(res.error || 'Sync failed — try again in a moment.');
     }
@@ -574,11 +706,11 @@ export function App() {
     }
 
     const queue = placesRef.current
-      .filter((p) => p.scanStatus === 'pending' && p.hasImage)
+      .filter((p) => (p.scanStatus === 'pending' || p.scanStatus === 'scanning') && p.hasImage)
       .map((p) => p.id);
 
     if (queue.length === 0) {
-      notify('No queued screenshots left to scan.');
+      notify('No scannable screenshots on this device — tap Clear Queue to clean stale items.');
       return;
     }
 
@@ -1016,7 +1148,124 @@ export function App() {
         return next;
       });
     },
-    [neonHealth?.connected]
+    [neonHealth?.connected, neonUser]
+  );
+
+  const handleClearQueued = useCallback(async () => {
+    const targets = placesRef.current.filter(
+      (p) => !p.isDemo && (p.scanStatus === 'pending' || p.scanStatus === 'scanning')
+    );
+    if (targets.length === 0) return;
+    if (
+      !window.confirm(
+        `Clear ${targets.length} queued item${targets.length === 1 ? '' : 's'} from this device and your synced account? Your sorted places won’t be touched.`
+      )
+    ) {
+      return;
+    }
+    const ids = targets.map((p) => p.id);
+    const idSet = new Set(ids);
+    await deletePlacesBulk(ids);
+    if (neonHealth?.connected && neonUser && settingsRef.current.autoSyncNeon) {
+      await Promise.allSettled(ids.map((id) => deletePlaceInNeon(id)));
+    }
+    const nextThumbs = new Map(thumbsRef.current);
+    for (const id of ids) {
+      const url = nextThumbs.get(id);
+      if (url) URL.revokeObjectURL(url);
+      nextThumbs.delete(id);
+    }
+    thumbsRef.current = nextThumbs;
+    setThumbs(nextThumbs);
+    setPlaces((prev) => prev.filter((p) => !idSet.has(p.id)));
+    setLastScanError('');
+    notify(`Cleared ${ids.length} queued item${ids.length === 1 ? '' : 's'}.`);
+  }, [neonHealth?.connected, neonUser, notify]);
+
+  const handleClearFailed = useCallback(async () => {
+    const targets = placesRef.current.filter((p) => !p.isDemo && p.scanStatus === 'error');
+    if (targets.length === 0) return;
+
+    // Preserve any spots that already have a real extracted place name!
+    const hasRealName = (p: PlaceRecord) =>
+      p.placeName.trim().length > 0 &&
+      !/^Screenshot[_\s-]/i.test(p.placeName.trim()) &&
+      !/^WhatsApp[_\s-]/i.test(p.placeName.trim());
+
+    const toKeep = targets.filter(hasRealName);
+    const toDelete = targets.filter((p) => !hasRealName(p));
+
+    const msg =
+      toKeep.length > 0 && toDelete.length > 0
+        ? `Clear ${targets.length} failed alert${targets.length === 1 ? '' : 's'}?\n• ${toKeep.length} already-named spot${toKeep.length === 1 ? '' : 's'} will be kept on your shelf\n• ${toDelete.length} unnamed placeholder${toDelete.length === 1 ? '' : 's'} will be deleted`
+        : toKeep.length > 0
+        ? `Clear red error status on ${toKeep.length} spot${toKeep.length === 1 ? '' : 's'} (${toKeep
+            .slice(0, 3)
+            .map((x) => x.placeName)
+            .join(', ')}${toKeep.length > 3 ? '…' : ''}) and keep them on your shelf?`
+        : `Remove ${toDelete.length} failed item${toDelete.length === 1 ? '' : 's'} from this device and your synced account?`;
+
+    if (!window.confirm(msg)) return;
+
+    const now = Date.now();
+    for (const p of toKeep) {
+      await updatePlaceInStateAndDb({
+        ...p,
+        scanStatus: 'done',
+        scanError: '',
+        updatedAt: now,
+      });
+    }
+
+    if (toDelete.length > 0) {
+      const ids = toDelete.map((p) => p.id);
+      const idSet = new Set(ids);
+      await deletePlacesBulk(ids);
+      if (neonHealth?.connected && neonUser && settingsRef.current.autoSyncNeon) {
+        await Promise.allSettled(ids.map((id) => deletePlaceInNeon(id)));
+      }
+      const nextThumbs = new Map(thumbsRef.current);
+      for (const id of ids) {
+        const url = nextThumbs.get(id);
+        if (url) URL.revokeObjectURL(url);
+        nextThumbs.delete(id);
+      }
+      thumbsRef.current = nextThumbs;
+      setThumbs(nextThumbs);
+      setPlaces((prev) => prev.filter((p) => !idSet.has(p.id)));
+    }
+
+    setLastScanError('');
+    notify(
+      toKeep.length > 0
+        ? `Cleared error badge on ${toKeep.length} spot${toKeep.length === 1 ? '' : 's'}${
+            toDelete.length > 0 ? ` & removed ${toDelete.length} unnamed item${toDelete.length === 1 ? '' : 's'}` : ''
+          }!`
+        : `Cleared ${toDelete.length} failed item${toDelete.length === 1 ? '' : 's'}.`
+    );
+  }, [neonHealth?.connected, neonUser, notify, updatePlaceInStateAndDb]);
+
+  const handleDismissFailedItem = useCallback(
+    async (place: PlaceRecord) => {
+      const hasRealName =
+        place.placeName.trim().length > 0 &&
+        !/^Screenshot[_\s-]/i.test(place.placeName.trim()) &&
+        !/^WhatsApp[_\s-]/i.test(place.placeName.trim());
+
+      if (hasRealName) {
+        await updatePlaceInStateAndDb({
+          ...place,
+          scanStatus: 'done',
+          scanError: '',
+          updatedAt: Date.now(),
+        });
+        notify(`Kept "${place.placeName}" and cleared error.`);
+      } else {
+        await handleDeletePlace(place.id);
+        notify('Removed failed item.');
+      }
+    },
+    [handleDeletePlace, notify, updatePlaceInStateAndDb]
   );
 
   const handleBulkDelete = useCallback(async () => {
@@ -1024,6 +1273,9 @@ export function App() {
     if (ids.length === 0) return;
     if (!window.confirm(`Delete ${ids.length} selected item(s)?`)) return;
     await deletePlacesBulk(ids);
+    if (neonHealth?.connected && neonUser && settingsRef.current.autoSyncNeon) {
+      await Promise.allSettled(ids.map((id) => deletePlaceInNeon(id)));
+    }
     const nextThumbs = new Map(thumbsRef.current);
     for (const id of ids) {
       const url = nextThumbs.get(id);
@@ -1036,7 +1288,7 @@ export function App() {
     setSelectedIds(new Set());
     setSelectMode(false);
     notify(`Deleted ${ids.length} item${ids.length === 1 ? '' : 's'}.`);
-  }, [notify, selectedIds]);
+  }, [neonHealth?.connected, neonUser, notify, selectedIds]);
 
   const handleBulkCategory = useCallback(
     async (category: Category) => {
@@ -1413,44 +1665,78 @@ export function App() {
                 SpotShelf
               </div>
               <div className="mt-0.5 text-[9.5px] font-bold uppercase tracking-wider text-[#9A9082] sm:text-[10px]">
-                {places.length} saved
+                {shelf === 'movies'
+                  ? `${movieCount} saved`
+                  : shelf === 'books'
+                  ? `${bookCount} saved`
+                  : `${places.length} saved`}
               </div>
             </div>
           </button>
 
           {/* Desktop nav (lg+ compact, xl+ spacious) — ensures + ADD NEVER clips! */}
-          <nav className="street-shadow-sm hidden items-center gap-0.5 rounded-full border-2 border-[#E8E0D3] bg-[#FFFDF9] p-1 lg:flex">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const active = tab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => switchTab(item.id)}
-                  className={`relative inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-1.5 text-[11px] font-semibold transition xl:gap-1.5 xl:px-3 xl:text-xs ${
-                    active
-                      ? 'bg-[#1E1B16] text-white shadow-sm'
-                      : 'text-[#6B6358] hover:bg-[#F3EDE2] hover:text-[#1E1B16]'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span>{item.label}</span>
-                  {item.badge !== undefined && (
-                    <span
-                      className={`ml-0.5 rounded-full border border-[#0B0D17] px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${
-                        item.id === 'review'
-                          ? 'bg-[#FFD426] text-[#0B0D17]'
-                          : 'bg-[#FF4D6D] text-white'
-                      }`}
-                    >
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
+          {shelf === 'places' ? (
+            <nav className="street-shadow-sm hidden items-center gap-0.5 rounded-full border-2 border-[#E8E0D3] bg-[#FFFDF9] p-1 lg:flex">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => switchTab(item.id)}
+                    className={`relative inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-1.5 text-[11px] font-semibold transition xl:gap-1.5 xl:px-3 xl:text-xs ${
+                      active
+                        ? 'bg-[#1E1B16] text-white shadow-sm'
+                        : 'text-[#6B6358] hover:bg-[#F3EDE2] hover:text-[#1E1B16]'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{item.label}</span>
+                    {item.badge !== undefined && (
+                      <span
+                        className={`ml-0.5 rounded-full border border-[#0B0D17] px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${
+                          item.id === 'review'
+                            ? 'bg-[#FFD426] text-[#0B0D17]'
+                            : 'bg-[#FF4D6D] text-white'
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          ) : (
+            <div className="street-shadow-sm hidden items-center gap-1 rounded-full border-2 border-[#E8E0D3] bg-[#FFFDF9] p-1 lg:flex">
+              {(
+                [
+                  ['places', '📍', 'Places', places.length],
+                  ['movies', '🎬', 'Movies', movieCount],
+                  ['books', '📚', 'Books', bookCount],
+                ] as const
+              ).map(([id, emoji, label, count]) => {
+                const active = shelf === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => switchShelf(id)}
+                    className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-extrabold transition ${
+                      active
+                        ? 'bg-[#1E1B16] text-white shadow-sm'
+                        : 'text-[#6B6358] hover:bg-[#F3EDE2] hover:text-[#1E1B16]'
+                    }`}
+                  >
+                    <span>{emoji}</span>
+                    <span>{label}</span>
+                    <span className="opacity-70">{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* Right action buttons */}
           <div className="flex items-center gap-1.5">
@@ -1478,14 +1764,18 @@ export function App() {
             <ThemeToggle isDark={isDark} onToggle={handleThemeToggle} />
             <button
               type="button"
-              onClick={() => switchTab('settings')}
+              onClick={() => {
+                setShelf('places');
+                setTab('settings');
+                window.scrollTo({ top: 0, behavior: 'auto' });
+              }}
               title="Account & Settings"
               aria-label="Account & Settings"
-              className={`street-shadow-sm flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 border-[#E8E0D3] transition lg:hidden ${
-                tab === 'settings'
+              className={`street-shadow-sm flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 border-[#E8E0D3] transition ${
+                shelf === 'places' && tab === 'settings'
                   ? 'bg-[#1E1B16] text-white'
                   : 'bg-[#FFFDF9] text-[#1E1B16] hover:bg-[#F3EDE2]'
-              }`}
+              } ${shelf === 'places' ? 'lg:hidden' : ''}`}
             >
               <Settings className="h-4 w-4" />
             </button>
@@ -1502,15 +1792,17 @@ export function App() {
                 Install App
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setShowAddPlace(true)}
-              className="street-shadow-sm inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#0B0D17] bg-[#5B3DF5] px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wide text-white transition hover:-translate-y-0.5 hover:bg-[#4A2CE0] lg:gap-1.5 lg:px-4"
-            >
-              <Plus className="h-4 w-4 stroke-[2.5]" />
-              <span className="hidden xl:inline">Add Place</span>
-              <span className="xl:hidden">Add</span>
-            </button>
+            {shelf === 'places' && (
+              <button
+                type="button"
+                onClick={() => setShowAddPlace(true)}
+                className="street-shadow-sm inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#0B0D17] bg-[#5B3DF5] px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wide text-white transition hover:-translate-y-0.5 hover:bg-[#4A2CE0] lg:gap-1.5 lg:px-4"
+              >
+                <Plus className="h-4 w-4 stroke-[2.5]" />
+                <span className="hidden xl:inline">Add Place</span>
+                <span className="xl:hidden">Add</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -1525,15 +1817,76 @@ export function App() {
         hasApiKey={hasAiAccess}
         onStart={startScanQueue}
         onPause={pauseScanQueue}
+        onClearQueued={handleClearQueued}
         onOpenImport={() => setTab('settings')}
       />
 
       {/* Main content */}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-3 pb-20 pt-3 sm:px-6 sm:pb-24 sm:pt-5 lg:pb-10">
+      <main
+        className={`mx-auto w-full max-w-7xl flex-1 px-3 pt-3 sm:px-6 sm:pt-4 lg:pb-10 ${
+          shelf === 'places' ? 'pb-20 sm:pb-24' : 'pb-10'
+        }`}
+      >
+        {/* Unified 3-Shelf Switcher (Places | Movies | Books) */}
+        <div
+          className={`mb-3 flex items-center gap-1.5 sm:mb-4 ${
+            shelf === 'places' ? '' : 'lg:hidden'
+          }`}
+        >
+          <div className="street-shadow-sm inline-flex items-center gap-1 rounded-full border-2 border-[#0B0D17] bg-[#FFFDF9] p-1 dark:border-[#2E3756]">
+            {(
+              [
+                ['places', '📍', 'Places', places.length, '#B8FF3B', '#0B0D17'],
+                ['movies', '🎬', 'Movies', movieCount, '#FF4D6D', '#FFFFFF'],
+                ['books', '📚', 'Books', bookCount, '#5B3DF5', '#FFFFFF'],
+              ] as const
+            ).map(([id, emoji, label, count, activeBg, activeInk]) => {
+              const active = shelf === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => switchShelf(id)}
+                  className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11.5px] font-extrabold transition sm:gap-1.5 sm:px-3.5 sm:text-xs ${
+                    active
+                      ? 'border-[#0B0D17] shadow-sm'
+                      : 'border-transparent text-[#6B6358] hover:bg-[#F3EDE2] hover:text-[#1E1B16]'
+                  }`}
+                  style={
+                    active ? { backgroundColor: activeBg, color: activeInk } : undefined
+                  }
+                >
+                  <span className="leading-none">{emoji}</span>
+                  <span>{label}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${
+                      active ? 'bg-black/15' : 'bg-[#F3EDE2] text-[#6B6358]'
+                    }`}
+                    style={active ? { color: activeInk } : undefined}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {loading ? (
           <div className="flex h-64 items-center justify-center text-sm font-medium text-[#6B6358]">
             Loading your SpotShelf…
           </div>
+        ) : shelf === 'movies' || shelf === 'books' ? (
+          <MediaShelfView
+            key={shelf}
+            shelf={shelf}
+            items={mediaItems}
+            settings={settings}
+            hasAiAccess={hasAiAccess}
+            onSaveItem={handleSaveMediaItem}
+            onDeleteItem={handleDeleteMediaItem}
+            onNotify={notify}
+          />
         ) : tab === 'explore' ? (
           places.length === 0 ? (
             /* Warm empty state / onboarding */
@@ -2229,6 +2582,7 @@ export function App() {
         ) : tab === 'import' ? (
           <ImportView
             places={places}
+            thumbs={thumbs}
             settings={settings}
             hasAiAccess={hasAiAccess}
             isImporting={isImporting}
@@ -2240,6 +2594,11 @@ export function App() {
             onStartScan={startScanQueue}
             onPauseScan={pauseScanQueue}
             onRetryFailed={handleRetryFailed}
+            onClearQueued={handleClearQueued}
+            onClearFailed={handleClearFailed}
+            onDismissFailed={handleDismissFailedItem}
+            onDeletePlace={handleDeletePlace}
+            onDismissError={() => setLastScanError('')}
             onOpenSettings={() => setTab('settings')}
             onOpenPlace={(p) => setActivePlace(p)}
             onLoadDemo={handleLoadDemo}
@@ -2268,43 +2627,45 @@ export function App() {
         )}
       </main>
 
-      {/* Mobile & Tablet bottom tab bar (6 crisp equal tabs — Settings lives in top header!) */}
-      <nav className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t-2 border-[#E8E0D3] bg-[#FFFDF9]/95 backdrop-blur-md lg:hidden">
-        <div className="grid grid-cols-6">
-          {navItems
-            .filter((item) => item.id !== 'settings')
-            .map((item) => {
-              const Icon = item.icon;
-              const active = tab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => switchTab(item.id)}
-                  className={`relative flex min-w-0 flex-col items-center gap-0.5 py-2 text-[9.5px] font-bold transition ${
-                    active ? 'text-[#C8553D]' : 'text-[#6B6358]'
-                  }`}
-                >
-                  <div className="relative">
-                    <Icon className="h-5 w-5" />
-                    {item.badge !== undefined && (
-                      <span
-                        className={`absolute -right-2.5 -top-1.5 min-w-[16px] rounded-full border border-[#0B0D17] px-1 text-center text-[9px] font-extrabold leading-4 ${
-                          item.id === 'review'
-                            ? 'bg-[#FFD426] text-[#0B0D17]'
-                            : 'bg-[#FF4D6D] text-white'
-                        }`}
-                      >
-                        {item.badge > 99 ? '99+' : item.badge}
-                      </span>
-                    )}
-                  </div>
-                  <span className="truncate">{item.label}</span>
-                </button>
-              );
-            })}
-        </div>
-      </nav>
+      {/* Mobile & Tablet bottom tab bar (shown on Places shelf — Settings lives in top header!) */}
+      {shelf === 'places' && (
+        <nav className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t-2 border-[#E8E0D3] bg-[#FFFDF9]/95 backdrop-blur-md lg:hidden">
+          <div className="grid grid-cols-6">
+            {navItems
+              .filter((item) => item.id !== 'settings')
+              .map((item) => {
+                const Icon = item.icon;
+                const active = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => switchTab(item.id)}
+                    className={`relative flex min-w-0 flex-col items-center gap-0.5 py-2 text-[9.5px] font-bold transition ${
+                      active ? 'text-[#C8553D]' : 'text-[#6B6358]'
+                    }`}
+                  >
+                    <div className="relative">
+                      <Icon className="h-5 w-5" />
+                      {item.badge !== undefined && (
+                        <span
+                          className={`absolute -right-2.5 -top-1.5 min-w-[16px] rounded-full border border-[#0B0D17] px-1 text-center text-[9px] font-extrabold leading-4 ${
+                            item.id === 'review'
+                              ? 'bg-[#FFD426] text-[#0B0D17]'
+                              : 'bg-[#FF4D6D] text-white'
+                          }`}
+                        >
+                          {item.badge > 99 ? '99+' : item.badge}
+                        </span>
+                      )}
+                    </div>
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+          </div>
+        </nav>
+      )}
 
       {/* Place detail modal */}
       {activePlace && (
@@ -2342,9 +2703,16 @@ export function App() {
         places={places}
         isDark={isDark}
         onClose={() => setCmdOpen(false)}
-        onSelectPlace={(p) => setActivePlace(p)}
-        onNavigate={(nextTab) => setTab(nextTab)}
-        onAddPlace={() => setShowAddPlace(true)}
+        onSelectPlace={(p) => {
+          setShelf('places');
+          setActivePlace(p);
+        }}
+        onNavigate={(nextTab) => switchTab(nextTab)}
+        onSwitchShelf={(nextShelf) => switchShelf(nextShelf)}
+        onAddPlace={() => {
+          setShelf('places');
+          setShowAddPlace(true);
+        }}
         onToggleNearMe={handleToggleNearMe}
         onRandomPick={handleRandomPick}
         onToggleTheme={(origin) => handleThemeToggle(!isDark, origin)}

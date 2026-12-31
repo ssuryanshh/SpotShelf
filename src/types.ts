@@ -1,3 +1,55 @@
+export type ShelfKind = 'places' | 'movies' | 'books';
+
+export type MediaStatus = 'queue' | 'active' | 'done';
+
+export type MediaFormat =
+  | 'movie'
+  | 'series'
+  | 'anime'
+  | 'documentary'
+  | 'fiction'
+  | 'non-fiction'
+  | 'self-help'
+  | 'biography'
+  | 'business'
+  | 'sci-fi'
+  | 'other';
+
+export interface MediaItem {
+  id: string;
+  shelf: 'movies' | 'books';
+  fileHash: string;
+  originalFilename: string;
+  createdAt: number;
+  updatedAt: number;
+
+  title: string;
+  creator: string; // Director (movies) or Author (books)
+  format: MediaFormat;
+  genre: string;
+  year: number | null;
+  lengthLabel: string; // "2h 28m", "3 seasons", "320 pages"
+  platform: string; // "Netflix", "Prime", "Hotstar", "Kindle", etc.
+  language: string; // "English", "Hindi", "Malayalam", "Korean"
+  hook: string; // Why watch/read it
+  coverUrl: string; // Free external URL (0 bytes in Neon!)
+
+  status: MediaStatus;
+  favorite: boolean;
+  rating: number;
+  verdict?: VisitVerdict;
+  notes: string;
+  tags: string[];
+
+  mergedCount?: number;
+  instagramHandle?: string;
+  hasImage?: boolean;
+  sourceImageId?: string;
+  scanStatus: ScanStatus;
+  scanError: string;
+  scannedAt: number | null;
+}
+
 export type Category =
   | 'restaurant'
   | 'cafe'

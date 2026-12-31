@@ -1,4 +1,4 @@
-import type { PlaceRecord, SharedListSnapshot, TripList } from '../types';
+import type { MediaItem, PlaceRecord, SharedListSnapshot, TripList } from '../types';
 import { getNeonAccessToken } from './neonAuth';
 
 export const NEON_API_URL = (
@@ -244,6 +244,42 @@ export async function fetchSharedListFromNeon(
       emoji: data.emoji || '🗺️',
       places: Array.isArray(data.snapshot) ? data.snapshot : [],
     };
+  } catch {
+    return null;
+  }
+}
+
+export async function upsertMediaInNeon(item: MediaItem): Promise<boolean> {
+  try {
+    const res = await fetch(apiUrl('/media'), {
+      method: 'POST',
+      headers: await authHeaders(),
+      body: JSON.stringify(item),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteMediaInNeon(id: string): Promise<boolean> {
+  try {
+    const res = await fetch(apiUrl(`/media/${encodeURIComponent(id)}`), {
+      method: 'DELETE',
+      headers: await authHeaders(),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchMediaFromNeon(): Promise<MediaItem[] | null> {
+  try {
+    const res = await fetch(apiUrl('/media'), { headers: await authHeaders() });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { items?: MediaItem[] };
+    return data.items ?? [];
   } catch {
     return null;
   }

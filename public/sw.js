@@ -1,4 +1,4 @@
-const CACHE_NAME = 'spotshelf-shell-v6';
+const CACHE_NAME = 'spotshelf-shell-v7';
 const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
