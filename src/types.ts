@@ -37,6 +37,10 @@ export interface MediaItem {
   status: MediaStatus;
   favorite: boolean;
   rating: number;
+  /** Genuine public audience score (e.g. 8.7 for IMDb/TVMaze out of 10, or 4.0 for Open Library out of 5) */
+  publicRating?: number | null;
+  ratingSource?: string;
+  imdbId?: string;
   verdict?: VisitVerdict;
   notes: string;
   tags: string[];

@@ -14,6 +14,8 @@ export interface ExtractedMediaItem {
   language: string;
   hook: string;
   tags: string[];
+  publicRating: number | null;
+  ratingSource: string;
 }
 
 export interface MediaExtractionResult {
@@ -80,6 +82,16 @@ const SCHEMA = {
           language: { type: 'STRING', description: 'Primary language (English, Hindi, Malayalam, Korean, etc.).' },
           hook: { type: 'STRING', description: 'Short 1-sentence reason to watch/read from the screenshot.' },
           tags: { type: 'ARRAY', items: { type: 'STRING' } },
+          publicRating: {
+            type: 'NUMBER',
+            nullable: true,
+            description:
+              'Genuine public audience score if widely known (e.g. IMDb rating out of 10 like 8.7 for movies/shows, or reader rating out of 5 like 4.2 for books). Use null if unsure — never guess.',
+          },
+          ratingSource: {
+            type: 'STRING',
+            description: 'Short source name: "IMDb" for movies/shows, "Readers" for books, or empty string if null.',
+          },
         },
         required: ['title', 'creator', 'format', 'genre', 'hook', 'tags'],
       },
@@ -158,6 +170,11 @@ function sanitizeItems(
         tags: Array.isArray(r.tags)
           ? r.tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean).slice(0, 4)
           : [],
+        publicRating:
+          typeof r.publicRating === 'number' && Number.isFinite(r.publicRating) && r.publicRating > 0
+            ? Number(r.publicRating.toFixed(1))
+            : null,
+        ratingSource: String(r.ratingSource ?? '').trim(),
       };
     })
     .filter((i) => i.title.length > 0);

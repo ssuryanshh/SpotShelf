@@ -123,9 +123,15 @@ CREATE TABLE IF NOT EXISTS media_items (
   instagram_handle TEXT NOT NULL DEFAULT '',
   scan_status TEXT NOT NULL DEFAULT 'done',
   scan_error TEXT NOT NULL DEFAULT '',
-  scanned_at BIGINT
+  scanned_at BIGINT,
+  public_rating DOUBLE PRECISION,
+  rating_source TEXT NOT NULL DEFAULT '',
+  imdb_id TEXT NOT NULL DEFAULT ''
 );
 
+ALTER TABLE media_items ADD COLUMN IF NOT EXISTS public_rating DOUBLE PRECISION;
+ALTER TABLE media_items ADD COLUMN IF NOT EXISTS rating_source TEXT NOT NULL DEFAULT '';
+ALTER TABLE media_items ADD COLUMN IF NOT EXISTS imdb_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE media_items DISABLE ROW LEVEL SECURITY;
 
 CREATE INDEX IF NOT EXISTS idx_media_items_user_shelf ON media_items (user_id, shelf);

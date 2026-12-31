@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Compass,
   Download,
+  ExternalLink,
   FolderOpen,
   GitMerge,
   Heart,
@@ -208,10 +209,10 @@ export function MediaShelfView({
       if (i.status === 'queue') queue++;
       else if (i.status === 'active') active++;
       else done++;
-      if (!i.coverUrl) noCover++;
+      if (!i.coverUrl || i.publicRating == null || (isMovies && !i.imdbId)) noCover++;
     }
     return { queue, active, done, noCover };
-  }, [doneItems]);
+  }, [doneItems, isMovies]);
 
   const genres = useMemo(() => {
     const map = new Map<string, number>();
@@ -240,7 +241,7 @@ export function MediaShelfView({
 
     list.sort((a, b) => {
       if (sort === 'most-saved') return (b.mergedCount ?? 1) - (a.mergedCount ?? 1);
-      if (sort === 'rating') return b.rating - a.rating;
+      if (sort === 'rating') return (b.publicRating ?? b.rating ?? 0) - (a.publicRating ?? a.rating ?? 0);
       if (sort === 'title') return a.title.localeCompare(b.title);
       return b.createdAt - a.createdAt;
     });
@@ -312,6 +313,9 @@ export function MediaShelfView({
         language: aiInfo?.language || cover?.language || '',
         hook: aiInfo?.hook || '',
         coverUrl: cover?.coverUrl || '',
+        publicRating: cover?.publicRating ?? aiInfo?.publicRating ?? null,
+        ratingSource: cover?.ratingSource || (aiInfo?.publicRating ? aiInfo.ratingSource || (isMovies ? 'IMDb' : 'Readers') : ''),
+        imdbId: cover?.imdbId || '',
         status: 'queue',
         favorite: false,
         rating: 0,
@@ -440,6 +444,9 @@ export function MediaShelfView({
               language: ext.language || cover?.language || '',
               hook: ext.hook,
               coverUrl: cover?.coverUrl || '',
+              publicRating: cover?.publicRating ?? ext.publicRating ?? null,
+              ratingSource: cover?.ratingSource || (ext.publicRating ? ext.ratingSource || (isMovies ? 'IMDb' : 'Readers') : ''),
+              imdbId: cover?.imdbId || '',
               notes: res.summaryTitle ? `From: ${res.summaryTitle}` : '',
               tags: ext.tags,
               instagramHandle: res.instagramHandle,
@@ -467,6 +474,9 @@ export function MediaShelfView({
               language: ext.language || cover?.language || '',
               hook: ext.hook,
               coverUrl: cover?.coverUrl || '',
+              publicRating: cover?.publicRating ?? ext.publicRating ?? null,
+              ratingSource: cover?.ratingSource || (ext.publicRating ? ext.ratingSource || (isMovies ? 'IMDb' : 'Readers') : ''),
+              imdbId: cover?.imdbId || '',
               status: 'queue',
               favorite: false,
               rating: 0,
@@ -671,29 +681,54 @@ export function MediaShelfView({
   };
 
   const handleFetchMissingCovers = async () => {
-    const missing = doneItems.filter((i) => !i.coverUrl);
+    const missing = doneItems.filter(
+      (i) => !i.coverUrl || i.publicRating == null || (isMovies && !i.imdbId)
+    );
     if (missing.length === 0) return;
     setFetchingCovers(true);
     let found = 0;
     for (const item of missing) {
-      const hit = await fetchCoverForMedia(item);
-      if (hit?.coverUrl) {
+      const hit = await fetchCoverForMedia(item).catch(() => null);
+      let aiRating: number | null = null;
+      let aiSource = '';
+      if (hasAiAccess && item.publicRating == null && hit?.publicRating == null) {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 6000);
+        const ai = await lookupMediaByText(item.title, shelf, settings, controller.signal)
+          .catch(() => null)
+          .finally(() => window.clearTimeout(timer));
+        if (ai?.publicRating != null) {
+          aiRating = ai.publicRating;
+          aiSource = ai.ratingSource || (isMovies ? 'IMDb' : 'Readers');
+        }
+      }
+      const nextRating = item.publicRating ?? hit?.publicRating ?? aiRating ?? null;
+      const nextSource =
+        item.ratingSource || hit?.ratingSource || (nextRating != null ? aiSource : '');
+      if (
+        (!item.coverUrl && hit?.coverUrl) ||
+        (!item.imdbId && hit?.imdbId) ||
+        (item.publicRating == null && nextRating != null)
+      ) {
         found++;
         await onSaveItem({
           ...item,
-          coverUrl: hit.coverUrl,
-          creator: item.creator || hit.creator || '',
-          year: item.year ?? hit.year ?? null,
-          lengthLabel: item.lengthLabel || hit.lengthLabel || '',
-          genre: item.genre || hit.genre || '',
-          platform: item.platform || hit.platform || '',
-          language: item.language || hit.language || '',
+          coverUrl: item.coverUrl || hit?.coverUrl || '',
+          creator: item.creator || hit?.creator || '',
+          year: item.year ?? hit?.year ?? null,
+          lengthLabel: item.lengthLabel || hit?.lengthLabel || '',
+          genre: item.genre || hit?.genre || '',
+          platform: item.platform || hit?.platform || '',
+          language: item.language || hit?.language || '',
+          publicRating: nextRating,
+          ratingSource: nextSource,
+          imdbId: item.imdbId || hit?.imdbId || '',
           updatedAt: Date.now(),
         });
       }
     }
     setFetchingCovers(false);
-    onNotify(`Found ${found} of ${missing.length} free covers!`);
+    onNotify(`Updated ${found} of ${missing.length} covers & ratings!`);
   };
 
   const handleAskMood = async (query: string) => {
@@ -859,7 +894,7 @@ export function MediaShelfView({
                   <ImageIcon className="h-4 w-4 text-[#5B3DF5]" />
                 )}
                 <div className="text-[11px] font-extrabold uppercase">
-                  {counts.noCover > 0 ? `Get ${counts.noCover} Covers` : 'All Covers Set'}
+                  {counts.noCover > 0 ? `Refresh ${counts.noCover} Info` : 'All Covers Set'}
                 </div>
               </button>
             </div>
@@ -915,7 +950,7 @@ export function MediaShelfView({
               >
                 <option value="newest">Sort: Newest</option>
                 <option value="most-saved">Sort: Most Saved (Reels)</option>
-                <option value="rating">Sort: Highest Rated</option>
+                <option value="rating">Sort: Public Score</option>
                 <option value="title">Sort: A – Z</option>
               </select>
               <button
@@ -1020,6 +1055,20 @@ export function MediaShelfView({
                         <span className="text-4xl">{labels.emoji}</span>
                         <span className="font-display mt-2 line-clamp-3 text-sm font-extrabold leading-tight">
                           {item.title}
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Crisp public audience score badge (IMDb / TVMaze / Readers) */}
+                    {item.publicRating !== null && item.publicRating !== undefined && item.publicRating > 0 && (
+                      <div
+                        title={`${item.ratingSource || (isMovies ? 'IMDb' : 'Readers')} public score`}
+                        className="absolute left-2 top-2 inline-flex items-center gap-0.5 rounded-full border-2 border-[#0B0D17] bg-[#FFD426] px-2 py-0.5 text-[10px] font-extrabold leading-none text-[#0B0D17] shadow-sm"
+                      >
+                        <Star className="h-2.5 w-2.5 fill-[#0B0D17]" />
+                        <span>
+                          {item.publicRating.toFixed(1)}
+                          {item.shelf === 'books' && item.publicRating <= 5 ? '/5' : ''}
                         </span>
                       </div>
                     )}
@@ -1668,6 +1717,57 @@ export function MediaShelfView({
                     ))}
                   </div>
                 </div>
+              </div>
+
+              {/* Public audience review links (IMDb + Popcornmeter / Goodreads) */}
+              <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#E8E0D3] bg-[#FBF8F3] px-3 py-2">
+                {editing.publicRating !== null && editing.publicRating !== undefined && editing.publicRating > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#0B0D17] bg-[#FFD426] px-2.5 py-0.5 text-[11px] font-extrabold text-[#0B0D17]">
+                    <Star className="h-3 w-3 fill-[#0B0D17]" />
+                    {editing.publicRating.toFixed(1)}
+                    {editing.shelf === 'books' && editing.publicRating <= 5 ? '/5' : '/10'}
+                    {editing.ratingSource ? ` · ${editing.ratingSource}` : ''}
+                  </span>
+                )}
+                {isMovies ? (
+                  <>
+                    <a
+                      href={
+                        editing.imdbId
+                          ? `https://www.imdb.com/title/${editing.imdbId}/`
+                          : `https://www.imdb.com/find/?q=${encodeURIComponent(
+                              `${editing.title}${editing.year ? ` ${editing.year}` : ''}`
+                            )}`
+                      }
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-full border border-[#0B0D17] bg-[#F5C518] px-2.5 py-1 text-[10.5px] font-extrabold text-[#0B0D17] hover:opacity-90"
+                    >
+                      IMDb <ExternalLink className="h-3 w-3" />
+                    </a>
+                    <a
+                      href={`https://www.rottentomatoes.com/search?search=${encodeURIComponent(
+                        editing.title
+                      )}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-full border border-[#E8E0D3] bg-white px-2.5 py-1 text-[10.5px] font-bold text-[#1E1B16] hover:bg-[#F3EDE2]"
+                    >
+                      Popcornmeter <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </>
+                ) : (
+                  <a
+                    href={`https://www.goodreads.com/search?q=${encodeURIComponent(
+                      `${editing.title}${editing.creator ? ` ${editing.creator}` : ''}`
+                    )}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-full border border-[#E8E0D3] bg-white px-2.5 py-1 text-[10.5px] font-bold text-[#1E1B16] hover:bg-[#F3EDE2]"
+                  >
+                    Goodreads Reviews <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-2">

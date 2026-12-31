@@ -678,6 +678,9 @@ export default async function handler(req: Request): Promise<Response> {
           status: r.status,
           favorite: Boolean(r.favorite),
           rating: Number(r.rating ?? 0),
+          publicRating: r.public_rating === null || r.public_rating === undefined ? null : Number(r.public_rating),
+          ratingSource: r.rating_source ?? '',
+          imdbId: r.imdb_id ?? '',
           verdict: r.verdict ?? '',
           notes: r.notes,
           tags: r.tags ?? [],
@@ -698,12 +701,12 @@ export default async function handler(req: Request): Promise<Response> {
            id, user_id, shelf, file_hash, original_filename, created_at, updated_at,
            title, creator, format, genre, year, length_label, platform, language, hook, cover_url,
            status, favorite, rating, verdict, notes, tags, merged_count, instagram_handle,
-           scan_status, scan_error, scanned_at
+           scan_status, scan_error, scanned_at, public_rating, rating_source, imdb_id
          ) VALUES (
            $1,$2,$3,$4,$5,$6,$7,
            $8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
            $18,$19,$20,$21,$22,$23,$24,$25,
-           $26,$27,$28
+           $26,$27,$28,$29,$30,$31
          )
          ON CONFLICT (id) DO UPDATE SET
            updated_at = GREATEST(media_items.updated_at, EXCLUDED.updated_at),
@@ -723,7 +726,10 @@ export default async function handler(req: Request): Promise<Response> {
            verdict = EXCLUDED.verdict,
            notes = EXCLUDED.notes,
            tags = EXCLUDED.tags,
-           merged_count = GREATEST(media_items.merged_count, EXCLUDED.merged_count)
+           merged_count = GREATEST(media_items.merged_count, EXCLUDED.merged_count),
+           public_rating = COALESCE(EXCLUDED.public_rating, media_items.public_rating),
+           rating_source = COALESCE(NULLIF(EXCLUDED.rating_source, ''), media_items.rating_source),
+           imdb_id = COALESCE(NULLIF(EXCLUDED.imdb_id, ''), media_items.imdb_id)
          WHERE media_items.user_id = $2`,
         [
           String(m.id),
@@ -754,6 +760,9 @@ export default async function handler(req: Request): Promise<Response> {
           String(m.scanStatus ?? 'done'),
           String(m.scanError ?? ''),
           m.scannedAt ? Number(m.scannedAt) : null,
+          m.publicRating === null || m.publicRating === undefined ? null : Number(m.publicRating),
+          String(m.ratingSource ?? ''),
+          String(m.imdbId ?? ''),
         ]
       );
       return json(req, { ok: true, id: m.id });

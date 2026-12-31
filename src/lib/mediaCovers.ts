@@ -8,6 +8,9 @@ export interface CoverLookupResult {
   genre?: string;
   platform?: string;
   language?: string;
+  publicRating?: number | null;
+  ratingSource?: string;
+  imdbId?: string;
 }
 
 async function fetchWithTimeout(url: string, timeoutMs = 5000): Promise<Response> {
@@ -27,6 +30,26 @@ function parseWikiDescription(desc: string): { year: number | null; creator?: st
     year: yearMatch ? Number(yearMatch[1]) : null,
     creator: byMatch ? byMatch[1].trim() : undefined,
   };
+}
+
+async function fetchImdbIdFromWikidata(qid?: string): Promise<string | undefined> {
+  if (!qid) return undefined;
+  try {
+    const res = await fetchWithTimeout(
+      `https://www.wikidata.org/w/api.php?action=wbgetclaims&entity=${encodeURIComponent(
+        qid
+      )}&property=P345&format=json&origin=*`,
+      4000
+    );
+    if (!res.ok) return undefined;
+    const data = (await res.json()) as {
+      claims?: { P345?: { mainsnak?: { datavalue?: { value?: string } } }[] };
+    };
+    const val = data?.claims?.P345?.[0]?.mainsnak?.datavalue?.value;
+    return typeof val === 'string' && /^tt\d+$/.test(val) ? val : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -49,14 +72,20 @@ async function fetchWikipediaCover(
       const data = (await res.json()) as {
         type?: string;
         description?: string;
+        wikibase_item?: string;
         thumbnail?: { source?: string };
       };
       if (data.type === 'disambiguation' || !data.thumbnail?.source) return null;
       const parsed = parseWikiDescription(data.description || '');
+      const imdbId =
+        hintSuffix.includes('film') || hintSuffix.includes('series')
+          ? await fetchImdbIdFromWikidata(data.wikibase_item)
+          : undefined;
       return {
         coverUrl: data.thumbnail.source,
         creator: parsed.creator,
         year: parsed.year,
+        imdbId,
       };
     } catch {
       return null;
@@ -104,6 +133,8 @@ async function fetchTvMazePoster(title: string): Promise<CoverLookupResult | nul
       genres?: string[];
       averageRuntime?: number | null;
       premiered?: string | null;
+      rating?: { average?: number | null } | null;
+      externals?: { imdb?: string | null } | null;
       network?: { name?: string } | null;
       webChannel?: { name?: string } | null;
       image?: { medium?: string; original?: string } | null;
@@ -111,6 +142,7 @@ async function fetchTvMazePoster(title: string): Promise<CoverLookupResult | nul
     const poster = show.image?.medium || show.image?.original || '';
     if (!poster) return null;
     const yr = show.premiered ? Number(show.premiered.slice(0, 4)) : null;
+    const avg = show.rating?.average;
     return {
       coverUrl: poster,
       year: Number.isFinite(yr) ? yr : null,
@@ -118,6 +150,9 @@ async function fetchTvMazePoster(title: string): Promise<CoverLookupResult | nul
       platform: show.webChannel?.name || show.network?.name || undefined,
       language: show.language || undefined,
       lengthLabel: show.averageRuntime ? `${show.averageRuntime}m/ep` : undefined,
+      publicRating: typeof avg === 'number' && Number.isFinite(avg) ? Number(avg.toFixed(1)) : null,
+      ratingSource: typeof avg === 'number' ? 'TVMaze' : undefined,
+      imdbId: show.externals?.imdb || undefined,
     };
   } catch {
     return null;
@@ -149,11 +184,16 @@ export async function fetchBookCover(
         author_name?: string[];
         first_publish_year?: number;
         number_of_pages_median?: number;
+        ratings_average?: number;
       }[];
     };
     const docs = data?.docs ?? [];
     const hit = docs.find((d) => d.cover_i) ?? docs[0];
     if (!hit) return null;
+    const readerScore =
+      typeof hit.ratings_average === 'number' && Number.isFinite(hit.ratings_average)
+        ? Number(hit.ratings_average.toFixed(1))
+        : null;
     return {
       coverUrl: hit.cover_i
         ? `https://covers.openlibrary.org/b/id/${hit.cover_i}-M.jpg`
@@ -164,6 +204,8 @@ export async function fetchBookCover(
         typeof hit.number_of_pages_median === 'number'
           ? `${hit.number_of_pages_median} pages`
           : undefined,
+      publicRating: readerScore,
+      ratingSource: readerScore !== null ? 'Readers' : undefined,
     };
   } catch {
     return null;
