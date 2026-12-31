@@ -49,18 +49,22 @@ import {
 } from '../lib/db';
 import { compressScreenshot, hashFile } from '../lib/imageUtils';
 
+export type MediaTab = 'explore' | 'mood' | 'triage' | 'import';
+
 interface MediaShelfViewProps {
   shelf: 'movies' | 'books';
   items: MediaItem[];
   settings: AppSettings;
   hasAiAccess: boolean;
+  subTab: MediaTab;
+  onSubTabChange: (tab: MediaTab) => void;
+  showAdd: boolean;
+  onShowAddChange: (show: boolean) => void;
   onSaveItem: (item: MediaItem) => Promise<void>;
   onDeleteItem: (id: string) => Promise<void>;
   onSaveSettings: (next: AppSettings) => Promise<void>;
   onNotify: (msg: string) => void;
 }
-
-type MediaTab = 'explore' | 'mood' | 'triage' | 'import';
 
 const MOVIE_MOODS = [
   'Mind-bending thriller',
@@ -91,11 +95,17 @@ export function MediaShelfView({
   items,
   settings,
   hasAiAccess,
+  subTab,
+  onSubTabChange,
+  showAdd,
+  onShowAddChange,
   onSaveItem,
   onDeleteItem,
   onSaveSettings,
   onNotify,
 }: MediaShelfViewProps) {
+  const setSubTab = onSubTabChange;
+  const setShowAdd = onShowAddChange;
   const isMovies = shelf === 'movies';
   const shelfItems = useMemo(() => items.filter((i) => i.shelf === shelf), [items, shelf]);
   const shelfItemsRef = useRef<MediaItem[]>(shelfItems);
@@ -122,18 +132,15 @@ export function MediaShelfView({
     [doneItems, settings.dismissedMediaDuplicates]
   );
 
-  const [subTab, setSubTab] = useState<MediaTab>('explore');
-  const [localImageIds, setLocalImageIds] = useState<Set<string>>(new Set());
-
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<MediaStatus | 'all' | 'favorite'>('all');
   const [genreFilter, setGenreFilter] = useState('all');
   const [sort, setSort] = useState<'newest' | 'most-saved' | 'rating' | 'title'>('newest');
 
-  const [showAdd, setShowAdd] = useState(false);
   const [addTitle, setAddTitle] = useState('');
   const [addingBusy, setAddingBusy] = useState(false);
 
+  const [localImageIds, setLocalImageIds] = useState<Set<string>>(new Set());
   const [isImporting, setIsImporting] = useState(false);
   const [importProgress, setImportProgress] = useState({
     done: 0,
@@ -745,58 +752,9 @@ export function MediaShelfView({
         }}
       />
 
-      {/* Sleek 4-tab Sub-Navigation (matches Places!) */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="street-shadow-sm inline-flex items-center gap-0.5 rounded-full border-2 border-[#E8E0D3] bg-[#FFFDF9] p-1">
-          {(
-            [
-              { id: 'explore', label: 'Explore', icon: Compass },
-              { id: 'mood', label: 'Mood AI', icon: Sparkles },
-              {
-                id: 'triage',
-                label: 'Triage',
-                icon: GitMerge,
-                badge: duplicatePairs.length || undefined,
-                badgeTone: 'bg-[#FFD426] text-[#0B0D17]',
-              },
-              {
-                id: 'import',
-                label: 'Import',
-                icon: Download,
-                badge: importBadge || undefined,
-                badgeTone: 'bg-[#FF4D6D] text-white',
-              },
-            ] as const
-          ).map((t) => {
-            const Icon = t.icon;
-            const active = subTab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setSubTab(t.id)}
-                className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11.5px] font-extrabold transition sm:text-xs ${
-                  active
-                    ? 'bg-[#1E1B16] text-white shadow-sm'
-                    : 'text-[#6B6358] hover:bg-[#F3EDE2] hover:text-[#1E1B16]'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{t.label}</span>
-                {'badge' in t && t.badge !== undefined && (
-                  <span
-                    className={`ml-0.5 rounded-full border border-[#0B0D17] px-1.5 py-0.5 text-[9.5px] font-extrabold leading-none ${t.badgeTone}`}
-                  >
-                    {t.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Live mini-banner when scanning in background from another tab */}
-        {isScanning && subTab !== 'import' && (
+      {/* Live mini-banner when scanning in background from another tab */}
+      {isScanning && subTab !== 'import' && (
+        <div className="flex justify-end">
           <button
             type="button"
             onClick={() => setSubTab('import')}
@@ -805,8 +763,8 @@ export function MediaShelfView({
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
             Sorting… ({scanPct}%)
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* ================= EXPLORE TAB ================= */}
       {subTab === 'explore' && (
@@ -834,7 +792,7 @@ export function MediaShelfView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setShowAdd((s) => !s)}
+                  onClick={() => setShowAdd(!showAdd)}
                   className="street-shadow-sm inline-flex items-center gap-1 rounded-full border-2 border-[#0B0D17] bg-white px-3.5 py-1.5 text-[11px] font-extrabold text-[#0B0D17] sm:text-xs"
                 >
                   <Plus className="h-3.5 w-3.5" /> Add Title

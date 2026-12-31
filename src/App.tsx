@@ -108,7 +108,8 @@ import { SharedListPublicView, TripListsView } from './components/TripListsView'
 import { ThemeToggle, runDarkModeWipe } from './components/ThemeToggle';
 import { CommandPalette } from './components/CommandPalette';
 import { ShuffleOverlay } from './components/ShuffleOverlay';
-import { MediaShelfView } from './components/MediaShelfView';
+import { MediaShelfView, type MediaTab } from './components/MediaShelfView';
+import { findMediaDuplicatePairs } from './lib/mediaDuplicates';
 import { fetchLiveWeather, type LiveWeather } from './lib/weather';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -136,6 +137,8 @@ export function App() {
     return 'places';
   });
   const [tab, setTab] = useState<ActiveTab>('explore');
+  const [mediaTab, setMediaTab] = useState<MediaTab>('explore');
+  const [showAddMedia, setShowAddMedia] = useState(false);
   const [places, setPlaces] = useState<PlaceRecord[]>([]);
   const [mediaItems, setMediaItems] = useState<MediaItem[]>([]);
   const [thumbs, setThumbs] = useState<Map<string, string>>(new Map());
@@ -368,6 +371,10 @@ export function App() {
   const switchShelf = useCallback((nextShelf: ShelfKind) => {
     setShelf(nextShelf);
     if (nextShelf === 'places') setTab('explore');
+    else {
+      setMediaTab('explore');
+      setShowAddMedia(false);
+    }
     window.scrollTo({ top: 0, behavior: 'auto' });
     try {
       const url = new URL(window.location.href);
@@ -378,6 +385,16 @@ export function App() {
       // ignore
     }
   }, []);
+
+  const currentMediaBadges = useMemo(() => {
+    if (shelf === 'places') return { triage: 0, importCount: 0 };
+    const scoped = mediaItems.filter((i) => i.shelf === shelf);
+    const done = scoped.filter((i) => i.scanStatus === 'done');
+    const queued = scoped.filter((i) => i.scanStatus === 'pending' || i.scanStatus === 'scanning');
+    const failed = scoped.filter((i) => i.scanStatus === 'error');
+    const dupes = findMediaDuplicatePairs(done, settings.dismissedMediaDuplicates ?? []);
+    return { triage: dupes.length, importCount: queued.length + failed.length };
+  }, [mediaItems, shelf, settings.dismissedMediaDuplicates]);
 
   const movieCount = useMemo(
     () => mediaItems.filter((i) => i.shelf === 'movies').length,
@@ -1755,69 +1772,100 @@ export function App() {
             </div>
           </button>
 
-          {/* Desktop nav (lg+ compact, xl+ spacious) — ensures + ADD NEVER clips! */}
-          {shelf === 'places' ? (
-            <nav className="street-shadow-sm hidden items-center gap-0.5 rounded-full border-2 border-[#E8E0D3] bg-[#FFFDF9] p-1 lg:flex">
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                const active = tab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => switchTab(item.id)}
-                    className={`relative inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-1.5 text-[11px] font-semibold transition xl:gap-1.5 xl:px-3 xl:text-xs ${
-                      active
-                        ? 'bg-[#1E1B16] text-white shadow-sm'
-                        : 'text-[#6B6358] hover:bg-[#F3EDE2] hover:text-[#1E1B16]'
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    <span>{item.label}</span>
-                    {item.badge !== undefined && (
-                      <span
-                        className={`ml-0.5 rounded-full border border-[#0B0D17] px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${
-                          item.id === 'review'
-                            ? 'bg-[#FFD426] text-[#0B0D17]'
-                            : 'bg-[#FF4D6D] text-white'
+          {/* Unified Desktop Nav Pill Bar (consistent across Places, Movies & Books!) */}
+          <nav className="street-shadow-sm hidden items-center gap-0.5 rounded-full border-2 border-[#E8E0D3] bg-[#FFFDF9] p-1 lg:flex">
+            {shelf === 'places'
+              ? navItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = tab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => switchTab(item.id)}
+                      className={`relative inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-1.5 text-[11px] font-semibold transition xl:gap-1.5 xl:px-3 xl:text-xs ${
+                        active
+                          ? 'bg-[#1E1B16] text-white shadow-sm'
+                          : 'text-[#6B6358] hover:bg-[#F3EDE2] hover:text-[#1E1B16]'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      <span>{item.label}</span>
+                      {item.badge !== undefined && (
+                        <span
+                          className={`ml-0.5 rounded-full border border-[#0B0D17] px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${
+                            item.id === 'review'
+                              ? 'bg-[#FFD426] text-[#0B0D17]'
+                              : 'bg-[#FF4D6D] text-white'
+                          }`}
+                        >
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })
+              : (
+                  [
+                    { id: 'explore' as const, label: 'Explore', icon: Compass },
+                    { id: 'mood' as const, label: 'Ask AI', icon: MessageCircleHeart },
+                    {
+                      id: 'triage' as const,
+                      label: 'Triage',
+                      icon: Sparkles,
+                      badge: currentMediaBadges.triage || undefined,
+                      badgeTone: 'bg-[#FFD426] text-[#0B0D17]',
+                    },
+                    {
+                      id: 'import' as const,
+                      label: 'Import',
+                      icon: Download,
+                      badge: currentMediaBadges.importCount || undefined,
+                      badgeTone: 'bg-[#FF4D6D] text-white',
+                    },
+                  ] as const
+                )
+                  .map((item) => {
+                    const Icon = item.icon;
+                    const active = mediaTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setMediaTab(item.id);
+                          window.scrollTo({ top: 0, behavior: 'auto' });
+                        }}
+                        className={`relative inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11px] font-semibold transition xl:gap-1.5 xl:px-3 xl:text-xs ${
+                          active
+                            ? 'bg-[#1E1B16] text-white shadow-sm'
+                            : 'text-[#6B6358] hover:bg-[#F3EDE2] hover:text-[#1E1B16]'
                         }`}
                       >
-                        {item.badge}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
-          ) : (
-            <div className="street-shadow-sm hidden items-center gap-1 rounded-full border-2 border-[#E8E0D3] bg-[#FFFDF9] p-1 lg:flex">
-              {(
-                [
-                  ['places', '📍', 'Places', places.length],
-                  ['movies', '🎬', 'Movies', movieCount],
-                  ['books', '📚', 'Books', bookCount],
-                ] as const
-              ).map(([id, emoji, label, count]) => {
-                const active = shelf === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => switchShelf(id)}
-                    className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-extrabold transition ${
-                      active
-                        ? 'bg-[#1E1B16] text-white shadow-sm'
-                        : 'text-[#6B6358] hover:bg-[#F3EDE2] hover:text-[#1E1B16]'
-                    }`}
-                  >
-                    <span>{emoji}</span>
-                    <span>{label}</span>
-                    <span className="opacity-70">{count}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+                        <Icon className="h-3.5 w-3.5" />
+                        <span>{item.label}</span>
+                        {'badge' in item && item.badge !== undefined && (
+                          <span
+                            className={`ml-0.5 rounded-full border border-[#0B0D17] px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${item.badgeTone}`}
+                          >
+                            {item.badge}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })
+                  .concat([
+                    <button
+                      key="settings"
+                      type="button"
+                      onClick={() => switchTab('settings')}
+                      className="relative inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11px] font-semibold text-[#6B6358] transition hover:bg-[#F3EDE2] hover:text-[#1E1B16] xl:gap-1.5 xl:px-3 xl:text-xs"
+                    >
+                      <Settings className="h-3.5 w-3.5" />
+                      <span>Settings</span>
+                    </button>,
+                  ])}
+          </nav>
 
           {/* Right action buttons */}
           <div className="flex items-center gap-1.5">
@@ -1849,11 +1897,11 @@ export function App() {
               }}
               title="Account & Settings"
               aria-label="Account & Settings"
-              className={`street-shadow-sm flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 border-[#E8E0D3] transition ${
+              className={`street-shadow-sm flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 border-[#E8E0D3] transition lg:hidden ${
                 shelf === 'places' && tab === 'settings'
                   ? 'bg-[#1E1B16] text-white'
                   : 'bg-[#FFFDF9] text-[#1E1B16] hover:bg-[#F3EDE2]'
-              } ${shelf === 'places' ? 'lg:hidden' : ''}`}
+              }`}
             >
               <Settings className="h-4 w-4" />
             </button>
@@ -1870,17 +1918,24 @@ export function App() {
                 Install App
               </button>
             )}
-            {shelf === 'places' && (
-              <button
-                type="button"
-                onClick={() => setShowAddPlace(true)}
-                className="street-shadow-sm inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#0B0D17] bg-[#5B3DF5] px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wide text-white transition hover:-translate-y-0.5 hover:bg-[#4A2CE0] lg:gap-1.5 lg:px-4"
-              >
-                <Plus className="h-4 w-4 stroke-[2.5]" />
-                <span className="hidden xl:inline">Add Place</span>
-                <span className="xl:hidden">Add</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (shelf === 'places') setShowAddPlace(true);
+                else {
+                  setMediaTab('explore');
+                  setShowAddMedia(true);
+                  window.scrollTo({ top: 0, behavior: 'auto' });
+                }
+              }}
+              className="street-shadow-sm inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#0B0D17] bg-[#5B3DF5] px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wide text-white transition hover:-translate-y-0.5 hover:bg-[#4A2CE0] lg:gap-1.5 lg:px-4"
+            >
+              <Plus className="h-4 w-4 stroke-[2.5]" />
+              <span className="hidden xl:inline">
+                {shelf === 'places' ? 'Add Place' : shelf === 'movies' ? 'Add Title' : 'Add Book'}
+              </span>
+              <span className="xl:hidden">Add</span>
+            </button>
           </div>
         </div>
       </header>
@@ -1900,17 +1955,9 @@ export function App() {
       />
 
       {/* Main content */}
-      <main
-        className={`mx-auto w-full max-w-7xl flex-1 px-3 pt-3 sm:px-6 sm:pt-4 lg:pb-10 ${
-          shelf === 'places' ? 'pb-20 sm:pb-24' : 'pb-10'
-        }`}
-      >
-        {/* Unified 3-Shelf Switcher (Places | Movies | Books) */}
-        <div
-          className={`mb-3 flex items-center gap-1.5 sm:mb-4 ${
-            shelf === 'places' ? '' : 'lg:hidden'
-          }`}
-        >
+      <main className="mx-auto w-full max-w-7xl flex-1 px-3 pb-20 pt-3 sm:px-6 sm:pb-24 sm:pt-4 lg:pb-10">
+        {/* Unified 3-Shelf Switcher (always in the exact same place on all devices & shelves!) */}
+        <div className="mb-3 flex items-center gap-1.5 sm:mb-4">
           <div className="street-shadow-sm inline-flex items-center gap-1 rounded-full border-2 border-[#0B0D17] bg-[#FFFDF9] p-1 dark:border-[#2E3756]">
             {(
               [
@@ -1961,6 +2008,10 @@ export function App() {
             items={mediaItems}
             settings={settings}
             hasAiAccess={hasAiAccess}
+            subTab={mediaTab}
+            onSubTabChange={setMediaTab}
+            showAdd={showAddMedia}
+            onShowAddChange={setShowAddMedia}
             onSaveItem={handleSaveMediaItem}
             onDeleteItem={handleDeleteMediaItem}
             onSaveSettings={async (next) => {
@@ -2709,9 +2760,9 @@ export function App() {
         )}
       </main>
 
-      {/* Mobile & Tablet bottom tab bar (shown on Places shelf — Settings lives in top header!) */}
-      {shelf === 'places' && (
-        <nav className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t-2 border-[#E8E0D3] bg-[#FFFDF9]/95 backdrop-blur-md lg:hidden">
+      {/* Unified Mobile & Tablet bottom tab bar (consistent across ALL 3 shelves!) */}
+      <nav className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t-2 border-[#E8E0D3] bg-[#FFFDF9]/95 backdrop-blur-md lg:hidden">
+        {shelf === 'places' ? (
           <div className="grid grid-cols-6">
             {navItems
               .filter((item) => item.id !== 'settings')
@@ -2746,8 +2797,59 @@ export function App() {
                 );
               })}
           </div>
-        </nav>
-      )}
+        ) : (
+          <div className="grid grid-cols-4">
+            {(
+              [
+                { id: 'explore' as const, label: 'Explore', icon: Compass },
+                { id: 'mood' as const, label: 'Ask AI', icon: MessageCircleHeart },
+                {
+                  id: 'triage' as const,
+                  label: 'Triage',
+                  icon: Sparkles,
+                  badge: currentMediaBadges.triage || undefined,
+                  badgeTone: 'bg-[#FFD426] text-[#0B0D17]',
+                },
+                {
+                  id: 'import' as const,
+                  label: 'Import',
+                  icon: Download,
+                  badge: currentMediaBadges.importCount || undefined,
+                  badgeTone: 'bg-[#FF4D6D] text-white',
+                },
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon;
+              const active = mediaTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setMediaTab(item.id);
+                    window.scrollTo({ top: 0, behavior: 'auto' });
+                  }}
+                  className={`relative flex min-w-0 flex-col items-center gap-0.5 py-2 text-[9.5px] font-bold transition ${
+                    active ? 'text-[#C8553D]' : 'text-[#6B6358]'
+                  }`}
+                >
+                  <div className="relative">
+                    <Icon className="h-5 w-5" />
+                    {'badge' in item && item.badge !== undefined && (
+                      <span
+                        className={`absolute -right-2.5 -top-1.5 min-w-[16px] rounded-full border border-[#0B0D17] px-1 text-center text-[9px] font-extrabold leading-4 ${item.badgeTone}`}
+                      >
+                        {item.badge > 99 ? '99+' : item.badge}
+                      </span>
+                    )}
+                  </div>
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </nav>
 
       {/* Place detail modal */}
       {activePlace && (
