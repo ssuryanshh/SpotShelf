@@ -176,6 +176,7 @@ export interface AppSettings {
   nearbyMaxKm: number;
   localMaxKm: number;
   dismissedDuplicates?: string[];
+  dismissedMediaDuplicates?: string[];
   syncToken?: string;
   autoSyncNeon?: boolean;
   lastSyncedAt?: number | null;

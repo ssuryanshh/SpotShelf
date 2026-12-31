@@ -38,10 +38,14 @@ interface SpotShelfDB extends DBSchema {
       'by-hash': string;
     };
   };
+  mediaImages: {
+    key: string;
+    value: { id: string; blob: Blob; mimeType: string };
+  };
 }
 
 const DB_NAME = 'spotshelf-db';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 let dbPromise: Promise<IDBPDatabase<SpotShelfDB>> | null = null;
 
@@ -68,6 +72,9 @@ export function getDB(): Promise<IDBPDatabase<SpotShelfDB>> {
           const mediaStore = db.createObjectStore('mediaItems', { keyPath: 'id' });
           mediaStore.createIndex('by-shelf', 'shelf');
           mediaStore.createIndex('by-hash', 'fileHash');
+        }
+        if (!db.objectStoreNames.contains('mediaImages')) {
+          db.createObjectStore('mediaImages', { keyPath: 'id' });
         }
       },
     });
@@ -215,5 +222,37 @@ export async function saveMediaItem(item: MediaItem): Promise<void> {
 
 export async function deleteMediaItem(id: string): Promise<void> {
   const db = await getDB();
-  await db.delete('mediaItems', id);
+  const tx = db.transaction(['mediaItems', 'mediaImages'], 'readwrite');
+  await Promise.all([
+    tx.objectStore('mediaItems').delete(id),
+    tx.objectStore('mediaImages').delete(id),
+    tx.done,
+  ]);
+}
+
+export async function saveMediaImage(
+  id: string,
+  blob: Blob,
+  mimeType: string
+): Promise<void> {
+  const db = await getDB();
+  await db.put('mediaImages', { id, blob, mimeType });
+}
+
+export async function getMediaImage(
+  id: string
+): Promise<{ id: string; blob: Blob; mimeType: string } | undefined> {
+  const db = await getDB();
+  return db.get('mediaImages', id);
+}
+
+export async function deleteMediaImage(id: string): Promise<void> {
+  const db = await getDB();
+  await db.delete('mediaImages', id);
+}
+
+export async function getAllMediaImageIds(): Promise<Set<string>> {
+  const db = await getDB();
+  const keys = await db.getAllKeys('mediaImages');
+  return new Set(keys.map(String));
 }

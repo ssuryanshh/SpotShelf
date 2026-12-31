@@ -477,7 +477,8 @@ export function App() {
           : [item, ...prev];
         return next.sort((a, b) => b.createdAt - a.createdAt);
       });
-      if (neonHealth?.connected && neonUser) {
+      // Keep unfinished screenshot queue/error rows strictly local until sorted!
+      if (neonHealth?.connected && neonUser && item.scanStatus === 'done') {
         upsertMediaInNeon(item).catch(() => {});
       }
     },
@@ -581,6 +582,7 @@ export function App() {
             }
           }
           for (const lm of mediaItemsRef.current) {
+            if (lm.scanStatus !== 'done') continue;
             const cm = cloudMedia.find((x) => x.id === lm.id);
             if (!cm || lm.updatedAt > cm.updatedAt) {
               await upsertMediaInNeon(lm);
@@ -1961,6 +1963,10 @@ export function App() {
             hasAiAccess={hasAiAccess}
             onSaveItem={handleSaveMediaItem}
             onDeleteItem={handleDeleteMediaItem}
+            onSaveSettings={async (next) => {
+              setSettings(next);
+              await saveSettings(next);
+            }}
             onNotify={notify}
           />
         ) : tab === 'explore' ? (
