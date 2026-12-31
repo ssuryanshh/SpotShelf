@@ -457,7 +457,13 @@ export function App() {
     await savePlace(updated);
     setPlaces((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
     setActivePlace((cur) => (cur?.id === updated.id ? updated : cur));
-    if (settingsRef.current.autoSyncNeon && neonHealth?.connected && neonUser) {
+    if (
+      settingsRef.current.autoSyncNeon &&
+      neonHealth?.connected &&
+      neonUser &&
+      updated.scanStatus !== 'pending' &&
+      updated.scanStatus !== 'scanning'
+    ) {
       upsertPlaceInNeon(updated).catch(() => {});
     }
   }, [neonHealth?.connected, neonUser]);
@@ -515,56 +521,121 @@ export function App() {
     };
   }, [neonUser]);
 
-  const handleSyncNeon = useCallback(async () => {
+  const syncRunningRef = useRef(false);
+  const lastAutoSyncRef = useRef(0);
+
+  const handleSyncNeon = useCallback(async (opts?: { silent?: boolean }) => {
+    if (syncRunningRef.current) return;
+    syncRunningRef.current = true;
     setSyncingNeon(true);
-    const res = await syncPlacesWithNeon(placesRef.current);
-    if (res.ok) {
-      for (const p of res.places) {
-        await savePlace(p);
-      }
-      setPlaces(res.places);
-
-      // Also sync Movies & Books shelf items
-      let mediaCount = 0;
-      const cloudMedia = await fetchMediaFromNeon();
-      if (cloudMedia) {
-        const map = new Map<string, MediaItem>();
-        for (const lm of mediaItemsRef.current) map.set(lm.id, lm);
-        for (const cm of cloudMedia) {
-          const ex = map.get(cm.id);
-          if (!ex || cm.updatedAt > ex.updatedAt) {
-            map.set(cm.id, cm);
-            await saveMediaItem(cm);
+    try {
+      const res = await syncPlacesWithNeon(placesRef.current);
+      if (res.ok) {
+        // Remove any local places that were deleted on another device (prevents zombie resurrection!)
+        const deletedSet = new Set(res.deletedIds ?? []);
+        if (deletedSet.size > 0) {
+          const localToPurge = placesRef.current
+            .filter((p) => deletedSet.has(p.id))
+            .map((p) => p.id);
+          if (localToPurge.length > 0) {
+            await deletePlacesBulk(localToPurge);
+            const nextThumbs = new Map(thumbsRef.current);
+            for (const id of localToPurge) {
+              const url = nextThumbs.get(id);
+              if (url) URL.revokeObjectURL(url);
+              nextThumbs.delete(id);
+            }
+            thumbsRef.current = nextThumbs;
+            setThumbs(nextThumbs);
           }
         }
-        for (const lm of mediaItemsRef.current) {
-          const cm = cloudMedia.find((x) => x.id === lm.id);
-          if (!cm || lm.updatedAt > cm.updatedAt) {
-            await upsertMediaInNeon(lm);
-          }
-        }
-        const mergedMedia = Array.from(map.values()).sort((a, b) => b.createdAt - a.createdAt);
-        setMediaItems(mergedMedia);
-        mediaCount = mergedMedia.length;
-      }
 
-      const nextSettings: AppSettings = {
-        ...settingsRef.current,
-        lastSyncedAt: Date.now(),
-      };
-      setSettings(nextSettings);
-      await saveSettings(nextSettings);
-      await handleCheckNeon();
-      notify(
-        mediaCount > 0
-          ? `Synced ${res.places.length} places & ${mediaCount} movies/books!`
-          : `Synced ${res.places.length} places across your devices!`
-      );
-    } else {
-      notify(res.error || 'Sync failed — try again in a moment.');
+        // Preserve genuinely local pending/scanning screenshots that still have an image blob on THIS device
+        const cloudIdSet = new Set(res.places.map((p) => p.id));
+        const localUnsorted = placesRef.current.filter(
+          (p) =>
+            (p.scanStatus === 'pending' || p.scanStatus === 'scanning') &&
+            !deletedSet.has(p.id) &&
+            !cloudIdSet.has(p.id) &&
+            thumbsRef.current.has(p.id)
+        );
+
+        for (const p of res.places) {
+          await savePlace(p);
+        }
+        const mergedPlaces = [...localUnsorted, ...res.places].sort(
+          (a, b) => b.createdAt - a.createdAt
+        );
+        setPlaces(mergedPlaces);
+
+        // Also sync Movies & Books shelf items
+        let mediaCount = 0;
+        const cloudMedia = await fetchMediaFromNeon();
+        if (cloudMedia) {
+          const map = new Map<string, MediaItem>();
+          for (const lm of mediaItemsRef.current) map.set(lm.id, lm);
+          for (const cm of cloudMedia) {
+            const ex = map.get(cm.id);
+            if (!ex || cm.updatedAt > ex.updatedAt) {
+              map.set(cm.id, cm);
+              await saveMediaItem(cm);
+            }
+          }
+          for (const lm of mediaItemsRef.current) {
+            const cm = cloudMedia.find((x) => x.id === lm.id);
+            if (!cm || lm.updatedAt > cm.updatedAt) {
+              await upsertMediaInNeon(lm);
+            }
+          }
+          const mergedMedia = Array.from(map.values()).sort((a, b) => b.createdAt - a.createdAt);
+          setMediaItems(mergedMedia);
+          mediaCount = mergedMedia.length;
+        }
+
+        lastAutoSyncRef.current = Date.now();
+        const nextSettings: AppSettings = {
+          ...settingsRef.current,
+          lastSyncedAt: lastAutoSyncRef.current,
+        };
+        setSettings(nextSettings);
+        await saveSettings(nextSettings);
+        await handleCheckNeon();
+        if (!opts?.silent) {
+          notify(
+            mediaCount > 0
+              ? `Synced ${res.places.length} places & ${mediaCount} movies/books!`
+              : `Synced ${res.places.length} places across your devices!`
+          );
+        }
+      } else if (!opts?.silent) {
+        notify(res.error || 'Sync failed — try again in a moment.');
+      }
+    } finally {
+      syncRunningRef.current = false;
+      setSyncingNeon(false);
     }
-    setSyncingNeon(false);
   }, [handleCheckNeon, notify]);
+
+  // Fully automatic background sync on sign-in, tab focus, and reconnect (throttled to 30s)
+  useEffect(() => {
+    if (!neonUser || !neonHealth?.connected || loading) return;
+    const maybeSync = () => {
+      if (!settingsRef.current.autoSyncNeon) return;
+      if (Date.now() - lastAutoSyncRef.current < 30_000) return;
+      handleSyncNeon({ silent: true });
+    };
+    maybeSync();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') maybeSync();
+    };
+    const onOnline = () => maybeSync();
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [neonUser, neonHealth?.connected, loading, handleSyncNeon]);
 
   const handleToggleNearMe = useCallback(() => {
     if (nearMeActive) {
@@ -1743,9 +1814,9 @@ export function App() {
             {neonHealth?.connected && neonUser && (
               <button
                 type="button"
-                onClick={handleSyncNeon}
+                onClick={() => handleSyncNeon()}
                 disabled={syncingNeon}
-                title="Synced across devices — click to sync now"
+                title="Auto-synced across devices"
                 className="hidden items-center gap-1 rounded-full border-2 border-[#0B0D17] bg-[#B8FF3B] px-2.5 py-1 text-[10.5px] font-extrabold text-[#0B0D17] xl:inline-flex"
               >
                 <Cloud className="h-3.5 w-3.5" />
@@ -2614,7 +2685,7 @@ export function App() {
             syncingNeon={syncingNeon}
             onNeonUserChange={(u) => setNeonUser(u)}
             onCheckNeon={() => handleCheckNeon()}
-            onSyncNeon={handleSyncNeon}
+            onSyncNeon={() => handleSyncNeon()}
             onSaveSettings={async (next) => {
               setSettings(next);
               await saveSettings(next);

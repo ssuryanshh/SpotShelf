@@ -38,7 +38,7 @@ try {
   const res = await pool.query(`
     SELECT table_name
     FROM information_schema.tables
-    WHERE table_schema = 'public' AND table_name IN ('places', 'trip_lists', 'media_items')
+    WHERE table_schema = 'public' AND table_name IN ('places', 'trip_lists', 'media_items', 'deleted_ids')
     ORDER BY table_name
   `);
   console.log('Migration applied cleanly! Tables:', res.rows.map((r) => r.table_name).join(', '));

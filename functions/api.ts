@@ -251,6 +251,25 @@ async function upsertPlaceRow(userId: string, p: Record<string, unknown>) {
       favorite = CASE WHEN EXCLUDED.updated_at >= places.updated_at THEN EXCLUDED.favorite ELSE places.favorite END,
       rating = CASE WHEN EXCLUDED.updated_at >= places.updated_at THEN EXCLUDED.rating ELSE places.rating END,
       needs_review = CASE WHEN EXCLUDED.updated_at >= places.updated_at THEN EXCLUDED.needs_review ELSE places.needs_review END,
+      is_not_a_place = CASE WHEN EXCLUDED.updated_at >= places.updated_at THEN EXCLUDED.is_not_a_place ELSE places.is_not_a_place END,
+      confidence = CASE WHEN EXCLUDED.updated_at >= places.updated_at THEN EXCLUDED.confidence ELSE places.confidence END,
+      review_reason = CASE WHEN EXCLUDED.updated_at >= places.updated_at THEN EXCLUDED.review_reason ELSE places.review_reason END,
+      scan_status = CASE
+        WHEN EXCLUDED.scan_status = 'done' AND places.scan_status <> 'done' THEN 'done'
+        WHEN places.scan_status = 'done' AND EXCLUDED.scan_status IN ('pending', 'scanning') THEN 'done'
+        WHEN EXCLUDED.updated_at >= places.updated_at THEN EXCLUDED.scan_status
+        ELSE places.scan_status
+      END,
+      scan_error = CASE
+        WHEN EXCLUDED.scan_status = 'done' THEN ''
+        WHEN places.scan_status = 'done' AND EXCLUDED.scan_status IN ('pending', 'scanning') THEN ''
+        WHEN EXCLUDED.updated_at >= places.updated_at THEN EXCLUDED.scan_error
+        ELSE places.scan_error
+      END,
+      scanned_at = CASE
+        WHEN EXCLUDED.scan_status = 'done' AND EXCLUDED.scanned_at IS NOT NULL THEN EXCLUDED.scanned_at
+        ELSE places.scanned_at
+      END,
       image_key = COALESCE(EXCLUDED.image_key, places.image_key),
       image_url = COALESCE(EXCLUDED.image_url, places.image_url),
       merged_count = GREATEST(places.merged_count, EXCLUDED.merged_count)
@@ -458,9 +477,15 @@ export default async function handler(req: Request): Promise<Response> {
       return json(req, { ok: true, id: body.id, txid });
     }
 
-    // Places: delete single
+    // Places: delete single (records tiny tombstone so other devices won't resurrect it!)
     if (path.startsWith('/places/') && req.method === 'DELETE') {
       const id = decodeURIComponent(path.slice('/places/'.length));
+      await pool.query(
+        `INSERT INTO deleted_ids (id, user_id, deleted_at)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (user_id, id) DO UPDATE SET deleted_at = EXCLUDED.deleted_at`,
+        [id, user.id, Date.now()]
+      );
       const res = await pool.query(
         `DELETE FROM places WHERE id = $1 AND user_id = $2 RETURNING pg_current_xact_id()::text AS txid`,
         [id, user.id]
@@ -468,14 +493,51 @@ export default async function handler(req: Request): Promise<Response> {
       return json(req, { ok: true, id, txid: res.rows[0]?.txid });
     }
 
-    // Bulk sync (push local places + return merged user shelf)
+    // Bulk sync (respects deletion tombstones & never syncs unfinished local queue rows!)
     if (path === '/sync' && req.method === 'POST') {
-      const body = (await req.json()) as { places?: Record<string, unknown>[] };
+      const body = (await req.json()) as {
+        places?: Record<string, unknown>[];
+        deletedIds?: string[];
+      };
       const incoming = Array.isArray(body.places) ? body.places : [];
+      const incomingDeletes = Array.isArray(body.deletedIds) ? body.deletedIds : [];
+
+      if (incomingDeletes.length > 0) {
+        const now = Date.now();
+        for (const delId of incomingDeletes) {
+          if (!delId) continue;
+          const idStr = String(delId);
+          await pool.query(
+            `INSERT INTO deleted_ids (id, user_id, deleted_at)
+             VALUES ($1, $2, $3)
+             ON CONFLICT (user_id, id) DO UPDATE SET deleted_at = EXCLUDED.deleted_at`,
+            [idStr, user.id, now]
+          );
+          await pool.query(`DELETE FROM places WHERE id = $1 AND user_id = $2`, [
+            idStr,
+            user.id,
+          ]);
+        }
+      }
+
+      const tombRes = await pool.query(
+        `SELECT id FROM deleted_ids WHERE user_id = $1`,
+        [user.id]
+      );
+      const deletedSet = new Set<string>(
+        (tombRes.rows as { id: string }[]).map((r) => r.id)
+      );
+
       let upserted = 0;
       let lastTxid: string | undefined;
       for (const p of incoming) {
         if (!p?.id) continue;
+        const idStr = String(p.id);
+        // Never resurrect a place deleted on another device!
+        if (deletedSet.has(idStr)) continue;
+        // Never upload unfinished local screenshot queue rows (other devices lack the image blob!)
+        const status = String(p.scanStatus ?? 'done');
+        if (status === 'pending' || status === 'scanning') continue;
         lastTxid = await upsertPlaceRow(user.id, p);
         upserted++;
       }
@@ -487,6 +549,7 @@ export default async function handler(req: Request): Promise<Response> {
         ok: true,
         upserted,
         txid: lastTxid,
+        deletedIds: Array.from(deletedSet),
         places: (res.rows as PlaceDbRow[]).map(rowToPlace),
       });
     }

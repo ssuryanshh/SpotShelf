@@ -130,3 +130,15 @@ ALTER TABLE media_items DISABLE ROW LEVEL SECURITY;
 
 CREATE INDEX IF NOT EXISTS idx_media_items_user_shelf ON media_items (user_id, shelf);
 CREATE INDEX IF NOT EXISTS idx_media_items_updated_at ON media_items (updated_at DESC);
+
+-- Tiny deletion tombstones (~60 bytes/row) so deleting on one device never gets
+-- resurrected by another device syncing stale IndexedDB rows.
+CREATE TABLE IF NOT EXISTS deleted_ids (
+  id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  deleted_at BIGINT NOT NULL,
+  PRIMARY KEY (user_id, id)
+);
+
+ALTER TABLE deleted_ids DISABLE ROW LEVEL SECURITY;
+CREATE INDEX IF NOT EXISTS idx_deleted_ids_user ON deleted_ids (user_id);

@@ -61,13 +61,24 @@ export async function checkNeonHealth(): Promise<NeonHealthStatus> {
 }
 
 export async function syncPlacesWithNeon(
-  localPlaces: PlaceRecord[]
-): Promise<{ ok: boolean; places: PlaceRecord[]; upserted: number; error?: string }> {
+  localPlaces: PlaceRecord[],
+  deletedIds: string[] = []
+): Promise<{
+  ok: boolean;
+  places: PlaceRecord[];
+  deletedIds?: string[];
+  upserted: number;
+  error?: string;
+}> {
   try {
+    // Only send finished/sorted places — never pollute other devices with local pending/scanning rows
+    const readyPlaces = localPlaces.filter(
+      (p) => p.scanStatus !== 'pending' && p.scanStatus !== 'scanning'
+    );
     const res = await fetch(apiUrl('/sync'), {
       method: 'POST',
       headers: await authHeaders(),
-      body: JSON.stringify({ places: localPlaces }),
+      body: JSON.stringify({ places: readyPlaces, deletedIds }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
@@ -78,8 +89,17 @@ export async function syncPlacesWithNeon(
         error: err?.error || (res.status === 401 ? 'Sign in to Neon Auth first.' : `Sync failed (${res.status})`),
       };
     }
-    const data = (await res.json()) as { places: PlaceRecord[]; upserted: number };
-    return { ok: true, places: data.places, upserted: data.upserted };
+    const data = (await res.json()) as {
+      places: PlaceRecord[];
+      deletedIds?: string[];
+      upserted: number;
+    };
+    return {
+      ok: true,
+      places: data.places,
+      deletedIds: data.deletedIds,
+      upserted: data.upserted,
+    };
   } catch (err) {
     return {
       ok: false,
